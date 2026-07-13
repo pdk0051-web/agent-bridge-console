@@ -1,0 +1,3098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0d1117" />
+<title>Agent Bridge Console</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" onerror="window.__aabCdnFailures=(window.__aabCdnFailures||[]).concat('xterm-css')" />
+<style>
+  :root {
+    --bg: #0b0e13;            /* app chrome: near-black, cool */
+    --bar: #12161d;           /* raised panels: sheets, modals, cards */
+    --border: #1c222c;        /* hairline, low-contrast */
+    --border-strong: #262d38; /* for focus / emphasis */
+    --fg: #e6edf3;            /* crisp foreground */
+    --muted: #7b8494;
+    --accent: #2f81f7;
+    --surface: #141922;       /* subtly-raised surface: inputs, buttons, keys */
+    --surface-hover: #1b212c;
+    --green: #3fb950;
+    --red: #f85149;
+    --yellow: #d29922;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+  }
+  #app { display: flex; flex-direction: column; height: 100dvh; }
+
+  #bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg);   /* blends with app; separated only by the hairline below */
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+  }
+  #bar .title {
+    font-weight: 600; font-size: 14px; letter-spacing: .2px;
+    margin-right: 4px; white-space: nowrap;
+  }
+  #bar .title .dot { color: var(--accent); }
+  select, button, input {
+    font-family: inherit; font-size: 13px;
+    background: var(--surface); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 9px; outline: none;
+  }
+  select:focus, button:focus, input:focus { border-color: var(--border-strong); }
+  button {
+    cursor: pointer; background: var(--surface);
+    transition: background .15s ease, border-color .15s ease;
+  }
+  button:hover { background: var(--surface-hover); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { background: #4493f8; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  .spacer { flex: 1 1 auto; }
+
+  #status {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--muted); white-space: nowrap;
+  }
+  #status .led {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--muted); box-shadow: 0 0 0 0 rgba(0,0,0,0);
+  }
+  #status.connected .led { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  #status.connecting .led { background: var(--yellow); box-shadow: 0 0 6px var(--yellow); }
+  #status.disconnected .led { background: var(--red); }
+  /* Agent label in the left cluster — shown on phones (where the agent picker lives in ☰) */
+  .bar-agent {
+    display: none; font-size: 13px; font-weight: 600; color: var(--fg); letter-spacing: .2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42vw;
+  }
+  #exposureBadge {
+    display: none; align-items: center; gap: 6px;
+    min-height: 31px; padding: 0 10px;
+    border: 1px solid var(--border); border-radius: 999px;
+    background: #0d1117; color: var(--muted);
+    font-size: 12px; white-space: nowrap;
+  }
+  #exposureBadge.on { display: inline-flex; }
+  #exposureBadge::before {
+    content: ""; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); flex: 0 0 auto;
+  }
+  #exposureBadge.local::before { background: var(--green); }
+  #exposureBadge.lan::before { background: var(--yellow); }
+  #exposureBadge.tunnel::before { background: var(--red); }
+  #exposureBadge.unknown::before { background: var(--muted); }
+
+  #termwrap {
+    flex: 1 1 auto; position: relative;
+    padding: 6px 4px 4px 8px; min-height: 0;
+    background: var(--bg);
+  }
+  #terminal { width: 100%; height: 100%; touch-action: none; }
+  /* the real touch targets xterm creates — take full JS control of the drag gesture */
+  #terminal .xterm-viewport, #terminal .xterm-screen { touch-action: none; }
+  #starterPanel {
+    display: none; position: absolute; left: 14px; top: 14px; z-index: 4;
+    width: min(336px, calc(100% - 28px)); padding: 12px;
+    background: rgba(22,27,34,.94); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45);
+  }
+  #starterPanel.open { display: block; }
+  #starterPanel .starter-title { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--fg); }
+  #starterPanel .starter-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+  #starterPanel button { min-width: 44px; min-height: 36px; }
+  #starterPanel button.primary { font-weight: 700; }
+  #depAlert {
+    display: none; flex: 0 0 auto;
+    margin: 8px 10px 0; padding: 10px 12px;
+    border: 1px solid rgba(210,153,34,.55); border-radius: 8px;
+    background: rgba(210,153,34,.10); color: #ffdca8;
+    font-size: 12.5px; line-height: 1.45;
+  }
+  #depAlert.show { display: block; }
+
+  /* Token gate overlay */
+  #gate {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(13,17,23,.96);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  #gate .card {
+    background: var(--bar); border: 1px solid var(--border);
+    border-radius: 12px; padding: 24px; width: 100%; max-width: 380px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  }
+  #gate h1 { margin: 0 0 4px; font-size: 18px; }
+  #gate h1 .dot { color: var(--accent); }
+  #gate p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  #gate label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  #gate input { width: 100%; margin-bottom: 12px; }
+  #gate button { width: 100%; }
+  #gate .err { color: var(--red); font-size: 12px; margin: 0 0 10px; min-height: 16px; }
+  #gate .divider { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin: 14px 0 10px; }
+  #gate .divider::before, #gate .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  .appver { text-align: center; color: var(--muted); font-size: 11px; opacity: .75; margin-top: 14px; letter-spacing: .02em; }
+  #menuSheet .appver { margin: 8px 0 2px; }
+  #gate .oauthBtn { margin-bottom: 8px; background: #21262d; }
+  #gate .oauthBtn:hover { background: #30363d; }
+
+  @media (max-width: 640px), (max-width: 900px) and (max-height: 520px) {
+    #bar {
+      flex-wrap: nowrap;
+      overflow: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      gap: 6px;
+      /* top: clear the iOS status bar / notch; sides: clear landscape notch */
+      padding: calc(8px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
+      align-content: flex-start;
+    }
+    /* Minimal-mono bar: [ ● agent ]  ……  [ ⌨ ] [ ☰ ]
+       Network / agent-picker / Start relocate into the ☰ sheet (see overflowIds). */
+    #bar::-webkit-scrollbar { display: none; }
+    #bar .title { display: none; }   /* brand hidden on the narrow bar */
+    #bar .spacer { display: none; }
+    #bar #status {
+      order: 1; margin: 0; flex: 0 0 auto; min-height: 44px; padding: 0 2px 0 4px;
+    }
+    #bar #status .led { width: 8px; height: 8px; }
+    #bar #status #statusText {
+      font-size: 12px; color: var(--muted); max-width: 30vw;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #bar #status.connected #statusText { display: none; }  /* clean when healthy; word shows only on trouble */
+    #bar .bar-agent { display: inline-block; order: 2; flex: 1 1 auto; min-width: 0; }
+    #bar #dockToggle { order: 29; margin-left: auto; }
+    #bar #menuBtn { display: inline-flex; order: 30; }
+    #bar select, #bar button {
+      flex: 0 0 auto; min-width: 44px; min-height: 44px; font-size: 12px; padding: 8px 10px;
+    }
+    select, button, input { font-size: 12px; }
+  }
+
+  /* Connect-a-device onboarding */
+  #onboard {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(13,17,23,.96);
+    display: none; align-items: center; justify-content: center; padding: 18px;
+  }
+  #onboard.open { display: flex; }
+  #onboard .card {
+    position: relative;
+    background: var(--bar); border: 1px solid var(--border); border-radius: 12px;
+    width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto;
+    padding: 20px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  }
+  #onboard h2 { margin: 0 0 2px; font-size: 17px; }
+  #onboard h2 .dot { color: var(--accent); }
+  #onboard .sub { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  #onboard .ob-close {
+    position: absolute; top: 12px; right: 14px;
+    background: transparent; border: none; color: var(--muted);
+    font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px;
+  }
+  #onboard .ob-close:hover { color: var(--fg); }
+  #onboard .qrbox {
+    display: flex; align-items: center; justify-content: center;
+    background: #fff; border-radius: 10px; padding: 14px;
+    margin: 0 auto 8px; width: max-content;
+  }
+  #onboard .qrbox img, #onboard .qrbox canvas { display: block; }
+  #onboard .qr-fail { color: #0d1117; font-size: 13px; line-height: 1.4; padding: 18px; text-align: center; }
+  #onboard .qrcap { color: var(--muted); font-size: 12px; text-align: center; margin: 0 0 6px; }
+  #onboard .blk { border-top: 1px solid var(--border); padding: 12px 0 4px; }
+  #onboard .blk:first-of-type { border-top: none; }
+  #onboard .blk h3 { margin: 0 0 6px; font-size: 13px; }
+  #onboard .blk p { margin: 0 0 8px; font-size: 12.5px; color: var(--fg); line-height: 1.55; }
+  #onboard code {
+    background: #0d1117; border: 1px solid var(--border); border-radius: 5px;
+    padding: 1px 6px; font-size: 12px; word-break: break-all;
+  }
+  #onboard .warn { color: var(--yellow); }
+  #onboard .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  #onboard .muted { color: var(--muted); font-size: 12px; }
+
+  /* Projects — folder-browser picker */
+  #projModal { position: fixed; inset: 0; z-index: 60; background: rgba(13,17,23,.96); display: none; align-items: center; justify-content: center; padding: 18px; }
+  #projModal.open { display: flex; }
+  #projModal .card { position: relative; background: var(--bar); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; padding: 20px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #projModal h2 { margin: 0 0 2px; font-size: 17px; }
+  #projModal .sub { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  #projModal .pm-close { position: absolute; top: 12px; right: 14px; background: transparent; border: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+  #projModal .pm-close:hover { color: var(--fg); }
+  #projModal .pm-list { list-style: none; margin: 0 0 12px; padding: 0; }
+  #projModal .pm-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; margin-bottom: 6px; }
+  #projModal .pm-nm { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  #projModal .pm-pa { font-size: 11px; color: var(--muted); word-break: break-all; flex: 1; }
+  #projModal .pm-del { background: transparent; border: none; color: var(--red); cursor: pointer; font-size: 14px; padding: 0 4px; }
+  #projModal .pm-empty { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+  #projModal .pm-add { border-top: 1px solid var(--border); padding-top: 12px; }
+  #projModal .pm-add h3 { margin: 0 0 8px; font-size: 13px; }
+  #projModal .pm-crumb { font-size: 12px; color: var(--accent); word-break: break-all; margin: 0 0 6px; }
+  #projModal .pm-browser { border: 1px solid var(--border); border-radius: 7px; max-height: 190px; overflow-y: auto; margin-bottom: 8px; background: #0d1117; }
+  #projModal .pm-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; font-size: 13px; border-bottom: 1px solid rgba(48,54,61,.5); }
+  #projModal .pm-row:last-child { border-bottom: none; }
+  #projModal .pm-row:hover { background: #161b22; }
+  #projModal .pm-row.up { color: var(--muted); }
+  #projModal .pm-sel { font-size: 12px; color: var(--fg); margin: 0 0 8px; word-break: break-all; }
+  #projModal .pm-sel b { color: var(--green); }
+  #projModal .pm-fields { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #projModal .pm-fields input { flex: 1; min-width: 150px; }
+  #projModal .pm-err { color: var(--red); font-size: 12px; min-height: 15px; margin: 6px 0 0; }
+
+  /* Secrets — per-project .env.local editor */
+  #secModal { position: fixed; inset: 0; z-index: 60; background: rgba(13,17,23,.96); display: none; align-items: center; justify-content: center; padding: 18px; }
+  #secModal.open { display: flex; }
+  #secModal .card { position: relative; background: var(--bar); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; padding: 20px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #secModal h2 { margin: 0 0 2px; font-size: 17px; }
+  #secModal h2 .dim { color: var(--muted); font-weight: 400; font-size: 14px; }
+  #secModal .sub { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  #secModal .pm-close { position: absolute; top: 12px; right: 14px; background: transparent; border: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+  #secModal .pm-close:hover { color: var(--fg); }
+  #secModal .pm-empty { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; line-height: 1.5; }
+  #secModal .sec-field { margin-bottom: 8px; }
+  #secModal .sec-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  #secModal .sec-field select { width: 100%; }
+  #secModal .sec-target { font-size: 12px; color: var(--muted); margin: 0 0 10px; word-break: break-all; }
+  #secModal .sec-list { list-style: none; margin: 0 0 10px; padding: 0; }
+  #secModal .sec-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; margin-bottom: 6px; }
+  #secModal .sec-k { font-size: 12.5px; font-weight: 600; word-break: break-all; }
+  #secModal .sec-v { font-size: 12px; color: var(--muted); flex: 1; font-family: Menlo, Monaco, monospace; word-break: break-all; }
+  #secModal .sec-eye, #secModal .sec-del { background: transparent; border: none; cursor: pointer; font-size: 13px; padding: 0 3px; }
+  #secModal .sec-del { color: var(--red); }
+  #secModal .sec-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #secModal .sec-add input { flex: 1; min-width: 130px; }
+  #secModal .pm-err { color: var(--red); font-size: 12px; min-height: 15px; margin: 6px 0 0; }
+  #secModal .sec-note { font-size: 11px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; }
+
+  /* Notifications - per-device noise control */
+  #notifModal { position: fixed; inset: 0; z-index: 60; background: rgba(13,17,23,.96); display: none; align-items: center; justify-content: center; padding: 18px; }
+  #notifModal.open { display: flex; }
+  #notifModal .card { position: relative; background: var(--bar); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 440px; max-height: 90vh; overflow-y: auto; padding: 20px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #notifModal h2 { margin: 0 0 2px; font-size: 17px; }
+  #notifModal .sub { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  #notifModal .pm-close { position: absolute; top: 12px; right: 14px; background: transparent; border: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+  #notifModal .pm-close:hover { color: var(--fg); }
+  #notifModal .notif-status { border: 1px solid var(--border); border-radius: 8px; background: #0d1117; padding: 10px 12px; margin: 0 0 12px; font-size: 12.5px; color: var(--fg); line-height: 1.45; }
+  #notifModal .notif-status b { color: var(--green); }
+  #notifModal .notif-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+  #notifModal .notif-mode {
+    min-height: 56px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+    gap: 3px; padding: 9px 10px; text-align: left; border-radius: 8px; background: #0d1117;
+  }
+  #notifModal .notif-mode strong { font-size: 13px; line-height: 1.1; }
+  #notifModal .notif-mode span { color: var(--muted); font-size: 11px; line-height: 1.25; }
+  #notifModal .notif-mode.on { border-color: var(--accent); background: rgba(47,129,247,.14); }
+  #notifModal .notif-summary { min-height: 18px; margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+  #notifModal .notif-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #notifModal .notif-actions .primary { flex: 1 1 180px; min-height: 38px; }
+
+  /* Files — explorer + code/markdown editor */
+  #fileExp { position: fixed; inset: 0; z-index: 70; background: rgba(13,17,23,.98); display: none; }
+  #fileExp.open { display: flex; flex-direction: column; }
+  #fileExp .fx-head { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--border); background: var(--bar); }
+  #fileExp .fx-head h2 { margin: 0; font-size: 16px; white-space: nowrap; }
+  #fileExp .fx-crumb { color: var(--muted); font-size: 12px; font-family: Menlo, monospace; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fileExp .fx-tools { display: flex; gap: 8px; }
+  #fileExp button.fx-btn { background: #21262d; border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  #fileExp button.fx-btn:hover { background: #2d333b; }
+  #fileExp button.fx-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #fileExp button.fx-btn.danger:hover { color: var(--red); }
+  #fileExp .fx-close { background: transparent; border: none; color: var(--muted); font-size: 24px; line-height: 1; cursor: pointer; padding: 0 6px; }
+  #fileExp .fx-close:hover { color: var(--fg); }
+  #fileExp .fx-body { flex: 1; display: flex; min-height: 0; }
+  #fileExp .fx-tree { width: 320px; border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; background: var(--bg); }
+  #fileExp .fx-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  #fileExp .fx-row:hover { background: var(--bar); }
+  #fileExp .fx-row.up { color: var(--muted); }
+  #fileExp .fx-row.active { background: rgba(47,129,247,.18); }
+  #fileExp .fx-row .fx-nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fileExp .fx-row .fx-act { opacity: 0; display: flex; gap: 4px; }
+  #fileExp .fx-row:hover .fx-act,
+  #fileExp .fx-row:focus-within .fx-act { opacity: 1; }
+  #fileExp .fx-row .fx-act button {
+    width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: 1px solid transparent; border-radius: 7px; cursor: pointer;
+    font-size: 13px; padding: 0; color: var(--muted);
+  }
+  #fileExp .fx-row .fx-act button:hover { color: var(--fg); background: #21262d; }
+  #fileExp .fx-row .fx-act button.danger:hover { color: #ffb4ae; border-color: rgba(248,81,73,.55); }
+  #fileExp .fx-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #fileExp .fx-editbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--bar); }
+  #fileExp .fx-fname { font-size: 13px; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fileExp .fx-fname.dirty::after { content: " ●"; color: var(--yellow); }
+  #fileExp .fx-modes { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  #fileExp .fx-modes button { background: transparent; border: none; color: var(--muted); padding: 5px 11px; font-size: 12px; cursor: pointer; }
+  #fileExp .fx-modes button.on { background: var(--accent); color: #fff; }
+  #fileExp .fx-edit { flex: 1; display: flex; min-height: 0; }
+  #fileExp textarea.fx-ta { flex: 1; background: var(--bg); color: var(--fg); border: none; resize: none; padding: 16px 18px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.65; outline: none; tab-size: 2; }
+  #fileExp .fx-prev { flex: 1; overflow-y: auto; padding: 20px 30px; background: var(--bg); border-left: 1px solid var(--border); line-height: 1.7; }
+  #fileExp .fx-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; padding: 24px; text-align: center; }
+  .fx-prev h1, .fx-prev h2, .fx-prev h3 { border-bottom: 1px solid var(--border); padding-bottom: .25em; margin-top: 1.1em; }
+  .fx-prev code { background: #161b22; padding: 2px 5px; border-radius: 4px; font-size: 85%; }
+  .fx-prev pre { background: #161b22; padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .fx-prev pre code { background: none; padding: 0; }
+  .fx-prev a { color: var(--accent); }
+  .fx-prev blockquote { border-left: 3px solid var(--accent); margin: 0; padding-left: 14px; color: var(--muted); }
+  .fx-prev ul, .fx-prev ol { padding-left: 1.4em; }
+  .fx-prev table { border-collapse: collapse; } .fx-prev th, .fx-prev td { border: 1px solid var(--border); padding: 6px 10px; }
+  .fx-prev img { max-width: 100%; }
+  #fileExp .fx-dialog { position: absolute; inset: 0; z-index: 2; display: none; align-items: center; justify-content: center; background: rgba(13,17,23,.72); padding: 18px; }
+  #fileExp .fx-dialog.open { display: flex; }
+  #fileExp .fx-dialog-card { width: 100%; max-width: 360px; background: var(--bar); border: 1px solid var(--border); border-radius: 8px; padding: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.55); }
+  #fileExp .fx-dialog-card h3 { margin: 0 0 8px; font-size: 15px; }
+  #fileExp .fx-dialog-card p { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  #fileExp .fx-dialog-card input { width: 100%; margin-bottom: 8px; }
+  #fileExp .fx-dialog-err { min-height: 16px; color: var(--red) !important; font-size: 12px !important; margin: 0 0 10px !important; }
+  #fileExp .fx-preview-note { margin: 0 0 12px; padding: 9px 11px; border: 1px solid rgba(210,153,34,.45); border-radius: 7px; color: #ffdca8; background: rgba(210,153,34,.10); font-size: 12px; }
+  #fileExp .fx-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  #fileExp .fx-dialog-actions .danger { background: #21262d; border-color: rgba(248,81,73,.55); color: #ffb4ae; }
+  #fileExp .fx-dialog-actions .danger:hover { background: rgba(248,81,73,.12); border-color: var(--red); color: #ffc2bd; }
+  @media (max-width: 760px) {
+    #fileExp .fx-tree { width: 42%; }
+    #fileExp .fx-prev { display: none !important; }
+    #fileExp.fx-preview-mode .fx-tree { display: none; }
+    #fileExp.fx-preview-mode .fx-main { flex: 1 1 100%; }
+    #fileExp.fx-preview-mode .fx-prev { display: block !important; }
+  }
+
+  /* ---------- Mobile input dock: key bar + compose box ---------- */
+  #dock { flex: 0 0 auto; background: var(--bar); border-top: 1px solid var(--border); display: none; flex-direction: column; }
+  #dock.on { display: flex; }
+  #agentbar,
+  #quickbar, #keybar {
+    display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    border-bottom: 1px solid var(--border); scrollbar-width: thin;
+  }
+  #agentbar { display: none; background: rgba(47,129,247,.10); }
+  #dock.agent-assist #agentbar { display: flex; }
+  #dock.agent-assist #quickbar,
+  #dock.agent-assist #keybar { display: none; }
+  #dock.typing #quickbar { display: none; }   /* auto-hide quick commands once you start typing */
+  #quickbar { background: transparent; }
+  #agentbar::-webkit-scrollbar,
+  #quickbar::-webkit-scrollbar,
+  #keybar::-webkit-scrollbar { height: 5px; }
+  #agentbar::-webkit-scrollbar-thumb,
+  #quickbar::-webkit-scrollbar-thumb,
+  #keybar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  #agentbar .ak,
+  #quickbar .qc,
+  #keybar .kb {
+    flex: 0 0 auto; min-width: 40px; padding: 7px 10px; font-size: 13px; line-height: 1;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--fg);
+    cursor: pointer; user-select: none; white-space: nowrap; text-align: center;
+  }
+  #quickbar .qc { background: transparent; color: var(--muted); }  /* quick cmds read as subtle chips */
+  #agentbar .ak:hover,
+  #quickbar .qc:hover,
+  #keybar .kb:hover { background: var(--surface-hover); color: var(--fg); }
+  #agentbar .ak:active,
+  #quickbar .qc:active,
+  #keybar .kb:active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #agentbar .ak.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  #agentbar .ak.muted { color: var(--muted); }
+  #keybar .kb.sticky.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #keybar .kb.wide { min-width: auto; }
+  #keybar .kb .sub { color: var(--muted); font-size: 10px; }
+
+  #composebar { display: flex; align-items: flex-end; gap: 7px; padding: 7px 8px; }
+  #composebar .attach {
+    flex: 0 0 auto; padding: 8px 10px; font-size: 15px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; color: var(--muted); cursor: pointer;
+  }
+  #composebar .attach:hover { background: var(--surface-hover); color: var(--fg); }
+  #composeInput {
+    flex: 1 1 auto; resize: none; min-height: 38px; max-height: 132px; padding: 9px 12px; line-height: 1.4;
+    font-family: inherit; font-size: 14px; background: var(--surface); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 10px; outline: none; overflow-y: auto;
+  }
+  #composeInput:focus { border-color: var(--accent); }
+  #composeSend {
+    flex: 0 0 auto; padding: 9px 15px; font-weight: 600; background: var(--accent); border: 1px solid var(--accent);
+    color: #fff; border-radius: 8px; cursor: pointer; font-size: 14px;
+  }
+  #composeSend:hover { background: #4493f8; }
+  #composeSend:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* dock toggle + drag-over hint on the terminal */
+  #dockToggle.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #termwrap.dragover::after {
+    content: "🖼  Drop an image to attach"; position: absolute; inset: 8px; z-index: 5;
+    display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--accent);
+    background: rgba(47,129,247,.10); border: 2px dashed var(--accent); border-radius: 10px; pointer-events: none;
+  }
+
+  /* toast */
+  #toast {
+    position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%) translateY(20px);
+    background: #21262d; border: 1px solid var(--border); color: var(--fg); font-size: 13px;
+    padding: 9px 16px; border-radius: 999px; box-shadow: 0 8px 26px rgba(0,0,0,.5);
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 90; max-width: 88vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.err { border-color: var(--red); color: #ffb4ae; }
+
+  /* ---------- Sessions manager ---------- */
+  #sessModal { position: fixed; inset: 0; z-index: 65; background: rgba(13,17,23,.96); display: none; align-items: center; justify-content: center; padding: 18px; }
+  #sessModal.open { display: flex; }
+  #sessModal .card { position: relative; background: var(--bar); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto; padding: 20px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #sessModal h2 { margin: 0 0 2px; font-size: 17px; }
+  #sessModal .sub { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  #sessModal .pm-close { position: absolute; top: 12px; right: 14px; background: transparent; border: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+  #sessModal .pm-close:hover { color: var(--fg); }
+  #sessModal .sx-tools { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+  #sessModal .sx-filter { flex: 1 1 auto; width: 100%; min-width: 0; }
+  #sessModal .sx-count { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  #sessModal .sx-list { list-style: none; margin: 0 0 12px; padding: 0; }
+  #sessModal .sx-item { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 7px; cursor: pointer; }
+  #sessModal .sx-item:hover { background: #0d1117; }
+  #sessModal .sx-item.cur { border-color: var(--accent); background: rgba(47,129,247,.10); }
+  #sessModal .sx-item.editing,
+  #sessModal .sx-item.confirming { align-items: flex-start; cursor: default; }
+  #sessModal .sx-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; background: var(--muted); }
+  #sessModal .sx-item.editing .sx-dot,
+  #sessModal .sx-item.confirming .sx-dot { margin-top: 13px; }
+  #sessModal .sx-meta { flex: 1; min-width: 0; }
+  #sessModal .sx-nm { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sessModal .sx-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sessModal .sx-cur-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 24px; padding: 0 7px; font-size: 10px; line-height: 1; white-space: nowrap;
+    color: var(--accent); border: 1px solid var(--accent); border-radius: 999px;
+  }
+  #sessModal .sx-act { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+  #sessModal .sx-act button {
+    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: 1px solid transparent; border-radius: 7px; cursor: pointer;
+    font-size: 13px; padding: 0; color: var(--muted);
+  }
+  #sessModal .sx-act button:hover { color: var(--fg); }
+  #sessModal .sx-act button.kill:hover { color: var(--red); }
+  #sessModal .sx-edit,
+  #sessModal .sx-confirm { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  #sessModal .sx-edit input { flex: 1 1 150px; min-width: 0; }
+  #sessModal .sx-confirm-text { flex: 1 1 150px; min-width: 0; font-size: 12.5px; line-height: 1.4; color: var(--fg); }
+  #sessModal .sx-confirm-text span { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  #sessModal .sx-inline-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+  #sessModal .sx-mini { min-height: 32px; padding: 6px 10px; font-size: 12px; }
+  #sessModal .sx-mini.danger { border-color: rgba(248,81,73,.55); color: #ffb4ae; }
+  #sessModal .sx-mini.danger:hover { background: rgba(248,81,73,.12); border-color: var(--red); color: #ffc2bd; }
+  #sessModal .sx-empty { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+  #sessModal .sx-new { width: 100%; }
+  @media (max-width: 640px), (max-width: 900px) and (max-height: 520px) {
+    #dock { padding-bottom: env(safe-area-inset-bottom); }
+    #agentbar,
+    #quickbar,
+    #keybar { padding: 8px; }
+    #agentbar .ak,
+    #quickbar .qc,
+    #keybar .kb {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+    }
+    #composebar { padding: 8px; }
+    #composebar .attach, #composeSend { min-width: 44px; min-height: 44px; }
+    #composeInput { min-height: 44px; }
+    #starterPanel { left: 10px; top: 10px; width: calc(100% - 20px); }
+    #starterPanel button { min-height: 44px; }
+    #sessModal .sx-tools { align-items: stretch; }
+    #sessModal .sx-filter { min-height: 44px; }
+    #sessModal .sx-count { display: inline-flex; align-items: center; min-height: 44px; }
+    #sessModal .sx-item { padding: 8px; gap: 8px; }
+    #sessModal .sx-act button,
+    #sessModal .sx-mini { min-width: 44px; min-height: 44px; }
+    #sessModal .sx-edit,
+    #sessModal .sx-confirm { gap: 8px; }
+    #sessModal .sx-inline-actions { gap: 8px; }
+    #fileExp .fx-head { flex-wrap: wrap; gap: 8px; }
+    #fileExp .fx-tools { flex-wrap: wrap; }
+    #fileExp button.fx-btn { min-height: 44px; }
+    #fileExp .fx-row { min-height: 44px; }
+    #fileExp .fx-row .fx-act { opacity: 1; }
+    #fileExp .fx-row .fx-act button { min-width: 44px; min-height: 44px; }
+    #fileExp .fx-editbar { flex-wrap: wrap; }
+    #fileExp .fx-modes button { min-width: 44px; min-height: 44px; padding: 0 12px; }
+    #fileExp .fx-editbar > button.fx-btn { min-width: 44px; min-height: 44px; padding: 0 12px; }
+    #fileExp .fx-editbar > button.fx-btn[aria-label] { width: 44px; padding: 0; }
+    #fileExp .fx-dialog-actions button { min-width: 44px; min-height: 44px; }
+    #onboard .ob-close,
+    #projModal .pm-close,
+    #secModal .pm-close,
+    #notifModal .pm-close,
+    #sessModal .pm-close,
+    #fileExp .fx-close {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    #notifModal .notif-modes { grid-template-columns: 1fr; }
+    #notifModal .notif-mode { min-height: 44px; }
+    #notifModal .notif-actions .primary { min-height: 44px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0s !important;
+      transition-delay: 0s !important;
+    }
+    #toast {
+      transform: translateX(-50%) translateY(0);
+    }
+  }
+  /* ── Mobile overflow menu (hamburger + bottom sheet) ── */
+  #menuBtn {
+    display: none;                 /* desktop: hidden; mobile media query shows it */
+    align-items: center; justify-content: center;
+    flex: 0 0 auto; min-width: 44px; min-height: 44px;
+    font-size: 18px; line-height: 1;
+  }
+  #menuSheet {
+    position: fixed; inset: 0; z-index: 55;
+    background: rgba(1,4,9,.55);
+    display: none; align-items: flex-end;
+  }
+  #menuSheet.open { display: flex; }
+  #menuSheet .sheet {
+    width: 100%;
+    background: var(--bar); border-top: 1px solid var(--border);
+    border-radius: 16px 16px 0 0;
+    padding: 8px 12px calc(14px + env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    box-shadow: 0 -10px 40px rgba(0,0,0,.55);
+    animation: sheetUp .18s ease-out;
+  }
+  @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  #menuSheet .sheet-handle {
+    width: 40px; height: 4px; border-radius: 999px;
+    background: var(--border); margin: 4px auto 12px;
+  }
+  #menuSheet .sheet-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  #menuSheet .sheet-grid > button,
+  #menuSheet .sheet-grid > select {
+    width: 100%; min-height: 50px;
+    justify-content: flex-start; text-align: left;
+    font-size: 14px; padding: 10px 14px;
+  }
+  /* Start is the primary action → full-width accent row at the top of the sheet */
+  #menuSheet .sheet-grid > #startBtn {
+    grid-column: 1 / -1; order: -2;
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
+    justify-content: center; text-align: center;
+  }
+  #menuSheet .sheet-grid > #startBtn:hover { background: #4493f8; }
+  /* Network exposure reads as a full-width status chip, not a button */
+  #menuSheet .sheet-grid > #exposureBadge {
+    grid-column: 1 / -1; order: -1;
+    width: 100%; min-height: 44px; border-radius: 10px; justify-content: flex-start;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="bar">
+    <span class="title">Agent Bridge Console<span class="dot">·</span>Bridge</span>
+    <span id="status" class="disconnected"><span class="led"></span><span id="statusText">disconnected</span></span>
+    <span id="barAgent" class="bar-agent"></span>
+    <span id="exposureBadge" class="unknown" title=""></span>
+    <select id="agentSel" title="Agent"></select>
+    <button id="startBtn">Start</button>
+    <button id="connectBtn" title="Open on a phone or another device">📱 Connect</button>
+    <select id="projectSel" title="Project" style="display:none"></select>
+    <button id="projBtn" title="Add or manage projects by browsing folders">📁 Projects</button>
+    <button id="secBtn" title="Save API keys / tokens into a project's .env.local">🔑 Secrets</button>
+    <button id="filesBtn" title="Browse and edit files — code & markdown">📂 Files</button>
+    <button id="notifBtn" title="Get a push when a session needs you (done · progress · question)">🔔 알림</button>
+    <button id="sessBtn" title="Sessions — switch, rename, or close running sessions">🖥 Sessions</button>
+    <span class="spacer"></span>
+    <button id="dockToggle" class="on" title="Message box &amp; key bar (paste screenshots, arrows, Esc, Ctrl-C)">⌨️</button>
+    <button id="menuBtn" aria-label="More actions" title="More" aria-haspopup="dialog" aria-expanded="false">☰</button>
+  </div>
+  <div id="depAlert" role="alert" aria-live="polite"></div>
+  <div id="termwrap">
+    <div id="starterPanel" aria-live="polite">
+      <p class="starter-title">Ready</p>
+      <div class="starter-actions">
+        <button type="button" class="primary" id="starterAgent">Start agent</button>
+        <button type="button" data-starter-cmd="pwd">pwd</button>
+        <button type="button" data-starter-cmd="ls">ls</button>
+        <button type="button" data-starter-cmd="git status">git status</button>
+        <button type="button" id="starterHide" aria-label="Hide starter">×</button>
+      </div>
+    </div>
+    <div id="terminal"></div>
+  </div>
+  <div id="dock" class="on">
+    <div id="agentbar" aria-label="Agent prompt controls"></div>
+    <div id="quickbar"></div>
+    <div id="keybar"></div>
+    <div id="composebar">
+      <button class="attach" id="composeAttach" title="Attach an image (or paste / drag one in)">📎</button>
+      <textarea id="composeInput" rows="1" placeholder="Message the agent…  (Enter: send · Shift+Enter: newline)"
+        enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <button id="composeSend">Send</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="imgFile" accept="image/*" style="display:none" />
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<div id="menuSheet" role="dialog" aria-modal="true" aria-label="More actions">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-grid" id="menuSheetGrid"></div>
+    <div class="appver" id="appVerSheet"></div>
+  </div>
+</div>
+
+<div id="notifModal" role="dialog" aria-modal="true" aria-labelledby="notifTitle" aria-describedby="notifSub">
+  <div class="card">
+    <button class="pm-close" id="notifClose" aria-label="Close">×</button>
+    <h2 id="notifTitle">Notifications</h2>
+    <p class="sub" id="notifSub">Choose how much this device shows when agent sessions report back.</p>
+    <div class="notif-status" id="notifStatus" aria-live="polite">Checking this device...</div>
+    <div class="notif-modes" id="notifModes" role="radiogroup" aria-label="Notification level">
+      <button type="button" class="notif-mode" data-push-mode="all" role="radio" aria-checked="false">
+        <strong>All updates</strong><span>Progress, done, questions</span>
+      </button>
+      <button type="button" class="notif-mode" data-push-mode="important" role="radio" aria-checked="false">
+        <strong>Important</strong><span>Done and questions</span>
+      </button>
+      <button type="button" class="notif-mode" data-push-mode="quiet" role="radio" aria-checked="false">
+        <strong>Quiet</strong><span>Questions only</span>
+      </button>
+      <button type="button" class="notif-mode" data-push-mode="paused" role="radio" aria-checked="false">
+        <strong>Paused</strong><span>Show nothing here</span>
+      </button>
+    </div>
+    <p class="notif-summary" id="notifSummary"></p>
+    <div class="notif-actions">
+      <button type="button" class="primary" id="notifEnable">Enable on this device</button>
+    </div>
+  </div>
+</div>
+
+<div id="sessModal" role="dialog" aria-modal="true" aria-labelledby="sessTitle" aria-describedby="sessSub">
+  <div class="card">
+    <button class="pm-close" id="sessClose" aria-label="Close">×</button>
+    <h2 id="sessTitle">Sessions</h2>
+    <p class="sub" id="sessSub">Each session is a terminal that keeps running on your computer. Switch between them, rename, or close.</p>
+    <div class="sx-tools">
+      <input class="sx-filter" id="sxFilter" type="search" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off" spellcheck="false" />
+      <span class="sx-count" id="sxCount"></span>
+    </div>
+    <ul class="sx-list" id="sxList"></ul>
+    <p class="sx-empty" id="sxEmpty" style="display:none">No other sessions.</p>
+    <button class="primary sx-new" id="sxNew">＋ New session</button>
+  </div>
+</div>
+
+<div id="gate">
+  <div class="card">
+    <h1>Agent Bridge Console<span class="dot">·</span>Bridge</h1>
+    <p id="gateMsg">Enter the access token printed in the server console to connect.</p>
+    <p class="err" id="gateErr"></p>
+    <label for="tokenInput">Access token</label>
+    <input id="tokenInput" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="paste token…" />
+    <div id="totpRow" style="display:none">
+      <label for="totpInput">2FA code</label>
+      <input id="totpInput" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="6-digit code" />
+    </div>
+    <button class="primary" id="gateBtn">Connect</button>
+    <div id="oauthRow" style="display:none">
+      <div class="divider">or</div>
+      <button class="oauthBtn" id="oauthGoogle" data-provider="google" style="display:none">Continue with Google</button>
+      <button class="oauthBtn" id="oauthGithub" data-provider="github" style="display:none">Continue with GitHub</button>
+    </div>
+    <div class="appver" id="appVer"></div>
+  </div>
+</div>
+
+<div id="onboard" role="dialog" aria-modal="true" aria-labelledby="obTitle" aria-describedby="obSub">
+  <div class="card">
+    <button class="ob-close" id="obClose" aria-label="Close">×</button>
+    <h2 id="obTitle">Connect a device</h2>
+    <p class="sub" id="obSub">Open this bridge on your phone or another computer. Scan the code, or follow the steps below.</p>
+    <div class="qrbox" id="obQrBox"><div id="obQr"></div></div>
+    <p class="qrcap" id="obQrCap"></p>
+    <div class="blk" id="obPhone">
+      <h3>📱 On your phone</h3>
+      <p id="obPhoneMsg">Preparing…</p>
+      <div class="row" id="obTunnelRow"></div>
+    </div>
+    <div class="blk">
+      <h3>💻 This computer</h3>
+      <p>Open <code id="obLocalUrl">…</code> in this machine's browser.</p>
+    </div>
+    <div class="blk">
+      <h3>🖥 Another PC on the same Wi-Fi</h3>
+      <p id="obLanMsg">…</p>
+    </div>
+    <div class="blk">
+      <p class="warn">Beyond this computer, the access token is the only lock until you turn on login — set up login / 2FA / OAuth and read <code>docs/SECURITY.md</code> before exposing it.</p>
+    </div>
+  </div>
+</div>
+
+<div id="projModal" role="dialog" aria-modal="true" aria-labelledby="pmTitle" aria-describedby="pmSub">
+  <div class="card">
+    <button class="pm-close" id="pmClose" aria-label="Close">×</button>
+    <h2 id="pmTitle">Projects</h2>
+    <p class="sub" id="pmSub">A project scopes an agent session to a folder. Add one by browsing — no typing the full path.</p>
+    <ul class="pm-list" id="pmList"></ul>
+    <p class="pm-empty" id="pmEmpty" style="display:none">No projects yet.</p>
+    <div class="pm-add">
+      <h3>Add a project</h3>
+      <p class="pm-crumb" id="pmCrumb">…</p>
+      <div class="pm-browser" id="pmBrowser"></div>
+      <p class="pm-sel">Selected folder: <b id="pmSel">…</b></p>
+      <div class="pm-fields">
+        <input id="pmName" type="text" placeholder="project name" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button class="primary" id="pmAdd">Add project</button>
+      </div>
+      <p class="pm-err" id="pmErr"></p>
+    </div>
+  </div>
+</div>
+
+<div id="secModal" role="dialog" aria-modal="true" aria-labelledby="secTitle" aria-describedby="secSub">
+  <div class="card">
+    <button class="pm-close" id="secClose" aria-label="Close">×</button>
+    <h2 id="secTitle">Secrets <span class="dim">(.env.local)</span></h2>
+    <p class="sub" id="secSub">Save API keys and credentials into a project's <code>.env.local</code> — the agent you launch there reads them. They go straight to a file, never through the chat or terminal.</p>
+    <p class="pm-empty" id="secNoProj" style="display:none">Add a project first with the <b>📁 Projects</b> button — secrets are saved into a project folder.</p>
+    <div id="secEditor">
+      <div class="sec-field">
+        <label for="secProj">Project folder</label>
+        <select id="secProj"></select>
+      </div>
+      <p class="sec-target">Writes to <code id="secTarget">…</code></p>
+      <ul class="sec-list" id="secList"></ul>
+      <p class="pm-empty" id="secEmpty" style="display:none">No keys yet.</p>
+      <div class="sec-add">
+        <input id="secKey" type="text" placeholder="KEY (e.g. OPENAI_API_KEY)" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+        <input id="secVal" type="password" placeholder="value" autocomplete="off" spellcheck="false" />
+        <button class="primary" id="secAdd">Save</button>
+      </div>
+      <p class="pm-err" id="secErr"></p>
+      <p class="sec-note">Stored unencrypted in the project folder, like any <code>.env</code> — anyone who can read that folder can read these.</p>
+    </div>
+  </div>
+</div>
+
+<div id="fileExp" role="dialog" aria-modal="true" aria-labelledby="fxTitle">
+  <div class="fx-head">
+    <h2 id="fxTitle">📂 Files</h2>
+    <span class="fx-crumb" id="fxCrumb">…</span>
+    <div class="fx-tools">
+      <button class="fx-btn" id="fxNewFile">📄 New file</button>
+      <button class="fx-btn" id="fxNewFolder">📁 New folder</button>
+      <button class="fx-btn" id="fxRefresh" title="Refresh">↻</button>
+    </div>
+    <button class="fx-close" id="fxClose" aria-label="Close">×</button>
+  </div>
+  <div class="fx-body">
+    <div class="fx-tree" id="fxTree"></div>
+    <div class="fx-main">
+      <div class="fx-editbar" id="fxEditbar" style="display:none">
+        <span class="fx-fname" id="fxFname">…</span>
+        <div class="fx-modes" id="fxModes">
+          <button data-mode="edit" class="on">Edit</button>
+          <button data-mode="split">Split</button>
+          <button data-mode="preview">Preview</button>
+        </div>
+        <button class="fx-btn primary" id="fxSave">Save</button>
+        <button class="fx-btn" id="fxDownload" title="Download">⬇</button>
+        <button class="fx-btn" id="fxRename" title="Rename" aria-label="Rename file">✏</button>
+        <button class="fx-btn danger" id="fxDelete" title="Delete" aria-label="Delete file">🗑</button>
+      </div>
+      <div class="fx-edit" id="fxEdit">
+        <div class="fx-empty" id="fxEmpty">← Pick a file to open it, or create a new one.</div>
+        <textarea class="fx-ta" id="fxTa" style="display:none" spellcheck="false" autocomplete="off"></textarea>
+        <div class="fx-prev" id="fxPrev" style="display:none"></div>
+      </div>
+    </div>
+  </div>
+  <div class="fx-dialog" id="fxDialog" role="dialog" aria-modal="true" aria-labelledby="fxDialogTitle" aria-describedby="fxDialogMsg" aria-hidden="true">
+    <form class="fx-dialog-card" id="fxDialogForm">
+      <h3 id="fxDialogTitle">File action</h3>
+      <p id="fxDialogMsg"></p>
+      <input id="fxDialogInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <p class="fx-dialog-err" id="fxDialogErr"></p>
+      <div class="fx-dialog-actions">
+        <button type="button" id="fxDialogCancel">Cancel</button>
+        <button type="submit" class="primary" id="fxDialogOk">OK</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" onerror="window.__aabCdnFailures=(window.__aabCdnFailures||[]).concat('xterm-js')"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js" onerror="window.__aabCdnFailures=(window.__aabCdnFailures||[]).concat('xterm-fit')"></script>
+<script>
+(function () {
+  "use strict";
+
+  // ---------- DOM ----------
+  const $ = (id) => document.getElementById(id);
+  const gate = $("gate"), gateBtn = $("gateBtn"), gateErr = $("gateErr"), tokenInput = $("tokenInput");
+  const gateMsg = $("gateMsg"), totpRow = $("totpRow"), totpInput = $("totpInput");
+  const oauthRow = $("oauthRow"), oauthGoogle = $("oauthGoogle"), oauthGithub = $("oauthGithub");
+  const agentSel = $("agentSel"), startBtn = $("startBtn"), projectSel = $("projectSel");
+  const statusEl = $("status"), statusText = $("statusText"), exposureBadge = $("exposureBadge");
+  const barAgent = $("barAgent");
+
+  // Mirror the selected agent's name into the left cluster (the picker itself lives in ☰ on phones).
+  function syncBarAgent() {
+    if (!barAgent || !agentSel) return;
+    const opt = agentSel.options && agentSel.options[agentSel.selectedIndex];
+    barAgent.textContent = (opt && opt.textContent && opt.value) ? opt.textContent : "";
+  }
+  if (agentSel) agentSel.addEventListener("change", syncBarAgent);
+
+  // ---------- State ----------
+  let token = null;
+  let ws = null;
+  let term = null;
+  let fitAddon = null;
+  let connected = false;
+  let manualClose = false;
+  let reconnectTimer = null;
+  let reconnectDelay = 1000;        // backoff base
+  const MAX_RECONNECT_DELAY = 15000;
+  let pingTimer = null;
+  let currentSessionId = null;      // id of the session this socket is attached to (from `ready`)
+  let targetSessionId = null;       // when set, the next connect() attaches to THIS session (switch/resume)
+  let currentSessionProjectPath = null;
+  let pendingAgentStartId = null;   // start after a project-scoped session is created
+  let lastMsgAt = 0;                // last time any server message arrived (staleness watchdog)
+  let onSessionReady = null;        // optional hook the dock module sets to refresh session UI
+  let showAgentLaunchAssist = null; // optional hook the dock module sets for mobile launch prompts
+  let showFreshStarter = null;      // optional hook the dock module sets for first-use sessions
+  let hideFreshStarter = null;      // optional hook the dock module sets for first-use sessions
+  let exposureTimer = null;
+  let toastT = null;
+  let pendingTerminalScrollRestore = null;
+
+  const STORAGE = {
+    lastSession: "abc.lastSessionId",
+    selectedProject: "abc.selectedProjectPath",
+    composeDraft: "abc.composeDraft.",
+    terminalScroll: "abc.terminalScroll.",
+    pushMode: "abc.pushMode"
+  };
+  function storageGet(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
+  function storageSet(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
+  function storageRemove(key) { try { localStorage.removeItem(key); } catch (_) {} }
+
+  function toast(msg, isErr) {
+    const t = $("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.setAttribute("aria-live", isErr ? "assertive" : "polite");
+    t.className = isErr ? "err show" : "show";
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { t.className = isErr ? "err" : ""; }, 2600);
+  }
+
+  const FOCUSABLE_SEL = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])"
+  ].join(",");
+  const modalFocusReturn = new WeakMap();
+
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function focusableIn(root) {
+    if (!root) return [];
+    return Array.from(root.querySelectorAll(FOCUSABLE_SEL)).filter(isVisible);
+  }
+  function showDialog(el, focusTarget, returnTarget) {
+    if (!el) return;
+    const active = returnTarget || document.activeElement;
+    if (active && active !== document.body && !el.contains(active)) modalFocusReturn.set(el, active);
+    el.classList.add("open");
+    if (el.hasAttribute("aria-hidden")) el.setAttribute("aria-hidden", "false");
+    setTimeout(() => {
+      const target = (typeof focusTarget === "function" ? focusTarget() : focusTarget) || focusableIn(el)[0];
+      if (!target || !target.focus) return;
+      try { target.focus({ preventScroll: true }); }
+      catch (_) { target.focus(); }
+    }, 0);
+  }
+  function hideDialog(el, opts) {
+    if (!el) return;
+    const shouldRestore = !opts || opts.restore !== false;
+    const restoreTo = modalFocusReturn.get(el);
+    modalFocusReturn.delete(el);
+    el.classList.remove("open");
+    if (el.hasAttribute("aria-hidden")) el.setAttribute("aria-hidden", "true");
+    if (!shouldRestore) return;
+    setTimeout(() => {
+      if (!isVisible(restoreTo)) return;
+      try { restoreTo.focus({ preventScroll: true }); }
+      catch (_) { restoreTo.focus(); }
+    }, 0);
+  }
+  function topOpenDialog() {
+    const open = Array.from(document.querySelectorAll("[role='dialog'].open")).filter(isVisible);
+    return open.length ? open[open.length - 1] : null;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const dialog = topOpenDialog();
+    if (!dialog) return;
+    const focusable = focusableIn(dialog);
+    if (!focusable.length) return;
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (!dialog.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }, true);
+
+  // ---------- Status UI ----------
+  function setStatus(state, text) {
+    statusEl.className = state;
+    statusText.textContent = text || state;
+  }
+
+  function authSummary(auth) {
+    if (!auth) return "auth unknown";
+    if (auth.requireLogin) return "login required";
+    if (auth.totp && auth.totp.confirmed) return "2FA on";
+    if (auth.oauth && auth.oauth.enabled) return "OAuth on";
+    return "token only";
+  }
+
+  function classifyExposure(sys) {
+    if (!sys || !sys.server) {
+      return { state: "unknown", label: "Unknown", title: "Could not read bridge exposure status." };
+    }
+    const tunnel = sys.tunnel && sys.tunnel.url;
+    const authText = authSummary(sys.auth);
+    if (tunnel) {
+      return {
+        state: "tunnel",
+        label: "Tunnel",
+        title: "Reachable through an internet tunnel; " + authText + ". Keep the access token private."
+      };
+    }
+    const host = String(sys.server.host || "").toLowerCase();
+    const remotePage = !/^(127\.0\.0\.1|localhost|\[::1\]|::1)$/.test(location.hostname);
+    if (host === "0.0.0.0" || host === "::" || remotePage) {
+      return {
+        state: "lan",
+        label: "Network",
+        title: "Reachable from this network if routing/firewall allows it; " + authText + "."
+      };
+    }
+    return {
+      state: "local",
+      label: "Local",
+      title: "Listening on this computer only; " + authText + "."
+    };
+  }
+
+  function setExposureBadge(info) {
+    if (!exposureBadge) return;
+    const safe = info || { state: "unknown", label: "Unknown", title: "Could not read bridge exposure status." };
+    exposureBadge.className = "on " + (/^(local|lan|tunnel|unknown)$/.test(safe.state) ? safe.state : "unknown");
+    exposureBadge.textContent = safe.label;
+    exposureBadge.title = safe.title;
+  }
+
+  function hideExposureBadge() {
+    if (!exposureBadge) return;
+    exposureBadge.className = "unknown";
+    exposureBadge.textContent = "";
+    exposureBadge.title = "";
+  }
+
+  async function refreshExposureBadge() {
+    try {
+      const sys = await api("/api/system/status");
+      setExposureBadge(classifyExposure(sys));
+      return sys;
+    } catch (_) {
+      setExposureBadge(null);
+      return null;
+    }
+  }
+
+  function startExposureRefresh() {
+    refreshExposureBadge();
+    if (!exposureTimer) exposureTimer = setInterval(refreshExposureBadge, 60000);
+  }
+
+  function stopExposureRefresh() {
+    if (exposureTimer) { clearInterval(exposureTimer); exposureTimer = null; }
+    hideExposureBadge();
+  }
+
+  function showDepAlert(msg) {
+    const el = $("depAlert");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = "show";
+  }
+
+  function noteCdnStyleFailure() {
+    const failures = window.__aabCdnFailures || [];
+    if (failures.indexOf("xterm-css") !== -1) {
+      showDepAlert("Terminal styles did not load. The terminal may look rough until the network can reach the CDN.");
+    }
+  }
+
+  function terminalDepsReady() {
+    return typeof window.Terminal === "function" &&
+      window.FitAddon && typeof window.FitAddon.FitAddon === "function";
+  }
+
+  // ---------- Terminal ----------
+  function initTerminal() {
+    if (term) return true;
+    if (!terminalDepsReady()) {
+      setStatus("disconnected", "terminal unavailable");
+      showDepAlert("Terminal library did not load. Check network access to the CDN, then reload this page.");
+      return false;
+    }
+    noteCdnStyleFailure();
+    term = new Terminal({
+      cursorBlink: true,
+      fontFamily: 'Menlo, Monaco, "Cascadia Code", "Courier New", monospace',
+      fontSize: window.innerWidth < 640 ? 12 : 13,
+      scrollback: 10000,
+      theme: {
+        background: "#0b0e13",
+        foreground: "#e6edf3",
+        cursor: "#2f81f7",
+        cursorAccent: "#0b0e13",
+        selectionBackground: "#264f78",
+        black: "#484f58", red: "#ff7b72", green: "#3fb950", yellow: "#d29922",
+        blue: "#58a6ff", magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
+        brightBlack: "#6e7681", brightRed: "#ffa198", brightGreen: "#56d364",
+        brightYellow: "#e3b341", brightBlue: "#79c0ff", brightMagenta: "#d2a8ff",
+        brightCyan: "#56d4dd", brightWhite: "#f0f6fc"
+      }
+    });
+    fitAddon = new FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open($("terminal"));
+    const viewport = terminalViewport();
+    if (viewport) viewport.addEventListener("scroll", saveTerminalScroll, { passive: true });
+    setupTouchScroll($("terminal"), term);
+    safeFit();
+
+    // keystrokes -> server
+    term.onData((data) => {
+      send({ type: "input", data });
+    });
+
+    window.addEventListener("resize", onResize, { passive: true });
+    // Some mobile browsers need a delayed refit after the keyboard toggles
+    window.addEventListener("orientationchange", () => setTimeout(onResize, 300));
+    return true;
+  }
+
+  function safeFit() {
+    try { fitAddon && fitAddon.fit(); } catch (_) {}
+  }
+
+  function terminalViewport() {
+    return document.querySelector("#terminal .xterm-viewport");
+  }
+
+  // Touch-drag scrolling for the xterm terminal on phones.
+  //   • Full-screen TUI apps (Claude Code, vim, less…) run in the ALTERNATE screen
+  //     buffer, which has no scrollback — the viewport has nothing to scroll. When
+  //     such an app has mouse tracking on, we translate a vertical drag into SGR
+  //     mouse-wheel events so the APP scrolls its own content.
+  //   • At a plain shell prompt (normal buffer, mouse off) we fall back to dragging
+  //     the real .xterm-viewport scrollTop, which does have scrollback to reveal.
+  function setupTouchScroll(el, xterm) {
+    try {
+      if (!el || !xterm) return;
+      var lastY = null, active = false, accum = 0;
+      var NOTCH = 24;  // px of drag per wheel notch
+      var opts = { passive: true, capture: true };  // capture: run before xterm's own handlers
+
+      function mouseOn() {
+        return xterm.modes && xterm.modes.mouseTrackingMode &&
+               xterm.modes.mouseTrackingMode !== "none";
+      }
+      function sendWheel(dirUp, x, y) {
+        var r = el.getBoundingClientRect();
+        var cols = xterm.cols || 80, rows = xterm.rows || 24;
+        var col = Math.min(cols, Math.max(1, Math.floor((x - r.left) / (r.width / cols)) + 1));
+        var row = Math.min(rows, Math.max(1, Math.floor((y - r.top) / (r.height / rows)) + 1));
+        var btn = dirUp ? 64 : 65;  // 64 = wheel up (older), 65 = wheel down (newer)
+        send({ type: "input", data: "\x1b[<" + btn + ";" + col + ";" + row + "M" });
+      }
+
+      el.addEventListener("touchstart", function (e) {
+        if (e.touches.length !== 1) { active = false; return; }
+        lastY = e.touches[0].clientY; accum = 0; active = true;
+      }, opts);
+
+      el.addEventListener("touchmove", function (e) {
+        if (!active || lastY === null || e.touches.length !== 1) return;
+        var t = e.touches[0], y = t.clientY;
+        if (mouseOn()) {
+          accum += (y - lastY); lastY = y;           // finger down => +, finger up => -
+          while (accum >= NOTCH) { sendWheel(true, t.clientX, y); accum -= NOTCH; }   // reveal older
+          while (accum <= -NOTCH) { sendWheel(false, t.clientX, y); accum += NOTCH; } // reveal newer
+        } else {
+          var vp = el.querySelector(".xterm-viewport");
+          if (vp) vp.scrollTop += (lastY - y);
+          lastY = y;
+        }
+      }, opts);
+
+      var end = function () { lastY = null; active = false; accum = 0; };
+      el.addEventListener("touchend", end, opts);
+      el.addEventListener("touchcancel", end, opts);
+    } catch (err) {
+      console.warn("[abc] terminal touch-scroll init failed:", err);
+    }
+  }
+
+  function terminalScrollKey(id) {
+    return STORAGE.terminalScroll + (id || "pending");
+  }
+
+  function saveTerminalScroll() {
+    const viewport = terminalViewport();
+    if (!viewport || !currentSessionId) return;
+    storageSet(terminalScrollKey(currentSessionId), JSON.stringify({
+      scrollTop: viewport.scrollTop,
+      maxScroll: Math.max(0, viewport.scrollHeight - viewport.clientHeight),
+      at: Date.now()
+    }));
+  }
+
+  function loadTerminalScrollRestore() {
+    if (pendingTerminalScrollRestore || !currentSessionId) return;
+    let stored = null;
+    try { stored = JSON.parse(storageGet(terminalScrollKey(currentSessionId)) || "null"); } catch (_) { stored = null; }
+    if (!stored || typeof stored.scrollTop !== "number") return;
+    pendingTerminalScrollRestore = {
+      sessionId: String(currentSessionId),
+      scrollTop: Math.max(0, stored.scrollTop),
+      maxScroll: Math.max(0, stored.maxScroll || 0)
+    };
+  }
+
+  function captureTerminalScroll() {
+    const viewport = terminalViewport();
+    if (!viewport || !currentSessionId) return;
+    pendingTerminalScrollRestore = {
+      sessionId: String(currentSessionId),
+      scrollTop: viewport.scrollTop,
+      maxScroll: Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+    };
+    saveTerminalScroll();
+  }
+
+  function restoreTerminalScrollNow() {
+    const restore = pendingTerminalScrollRestore;
+    const viewport = terminalViewport();
+    if (!restore || !viewport || String(currentSessionId || "") !== restore.sessionId) return;
+    const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    viewport.scrollTop = Math.min(restore.scrollTop, maxScroll);
+    viewport.dispatchEvent(new Event("scroll"));
+    if (Math.abs(viewport.scrollTop - Math.min(restore.scrollTop, maxScroll)) <= 2) {
+      pendingTerminalScrollRestore = null;
+    }
+  }
+
+  function restoreTerminalScrollSoon() {
+    loadTerminalScrollRestore();
+    requestAnimationFrame(() => requestAnimationFrame(restoreTerminalScrollNow));
+    setTimeout(restoreTerminalScrollNow, 80);
+    setTimeout(restoreTerminalScrollNow, 220);
+  }
+
+  let resizeRaf = null;
+  function onResize() {
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => {
+      safeFit();
+      if (connected && term) {
+        send({ type: "resize", cols: term.cols, rows: term.rows });
+      }
+    });
+  }
+
+  function selectedProject() {
+    if (!projectSel || !projectSel.value) return null;
+    const opt = projectSel.options[projectSel.selectedIndex];
+    return { path: projectSel.value, name: opt ? opt.textContent : "" };
+  }
+
+  function reconnectNow(resetTerminal) {
+    if (gate.style.display === "flex") return;
+    if (resetTerminal) pendingTerminalScrollRestore = null;
+    else captureTerminalScroll();
+    if (ws) {
+      try {
+        ws.onclose = null; ws.onerror = null; ws.onmessage = null; ws.close();
+      } catch (_) {}
+      ws = null;
+    }
+    connected = false;
+    if (resetTerminal && term) term.reset();
+    reconnectDelay = 1000;
+    connect();
+  }
+
+  function markOffline() {
+    if (gate.style.display === "flex") return;
+    clearTimeout(reconnectTimer);
+    connected = false;
+    stopPing();
+    setStatus("disconnected", "offline");
+    captureTerminalScroll();
+    if (ws) {
+      try {
+        ws.onclose = null; ws.onerror = null; ws.onmessage = null; ws.close();
+      } catch (_) {}
+      ws = null;
+    }
+  }
+
+  // ---------- WebSocket ----------
+  function wsUrl() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    // With a JS-held session/static token, pass it as ?token=. For cookie-based
+    // sessions (OAuth) there is no JS token — the browser sends the session
+    // cookie on the upgrade automatically, so connect with no query.
+    const q = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${proto}//${location.host}/ws${q}`;
+  }
+
+  function connect() {
+    // Re-entry guard: never open a second socket while one is already CONNECTING or
+    // OPEN. Without this, focus/online/visibility events firing mid-connect (before
+    // onopen sets `connected`) would dial again → ghost sockets that each create a
+    // fresh server session.
+    if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+    clearTimeout(reconnectTimer);
+    manualClose = false;
+    setStatus("connecting", "connecting…");
+
+    try {
+      ws = new WebSocket(wsUrl());
+    } catch (e) {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = () => {
+      connected = true;
+      reconnectDelay = 1000;
+      lastMsgAt = Date.now();   // baseline so the staleness watchdog has a start point (0 would never fire)
+      setStatus("connecting", "attaching…");
+      // initialize PTY with current geometry. When targetSessionId is set we attach
+      // to that existing session (switch/resume); otherwise (undefined) the server
+      // creates a fresh session — byte-identical to the original behavior.
+      const initMsg = { type: "init", cols: term ? term.cols : 80, rows: term ? term.rows : 24 };
+      if (targetSessionId) {
+        initMsg.sessionId = targetSessionId;
+      } else {
+        const project = selectedProject();
+        if (project) {
+          initMsg.projectPath = project.path;
+          initMsg.projectName = project.name;
+        }
+      }
+      send(initMsg);
+      startPing();
+    };
+
+    ws.onmessage = (ev) => {
+      lastMsgAt = Date.now();
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (_) { return; }
+      handle(msg);
+    };
+
+    ws.onclose = (ev) => {
+      connected = false;
+      stopPing();
+      if (manualClose) { setStatus("disconnected", "disconnected"); return; }
+      // 1008 / 4401-style auth failures: surface to the gate
+      if (ev.code === 1008 || ev.code === 4401) {
+        showGate("Authentication failed — check the token.");
+        return;
+      }
+      setStatus("disconnected", "reconnecting…");
+      captureTerminalScroll();
+      scheduleReconnect();
+    };
+
+    ws.onerror = () => {
+      // onclose will follow; just reflect state
+      if (!connected) setStatus("disconnected", "connection error");
+    };
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      if (!manualClose) connect();
+    }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 1.7, MAX_RECONNECT_DELAY);
+  }
+
+  function send(obj) {
+    if (navigator.onLine === false) {
+      markOffline();
+      return false;
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+      return true;
+    }
+    return false;
+  }
+
+  function startPing() {
+    stopPing();
+    pingTimer = setInterval(() => send({ type: "ping" }), 25000);
+  }
+  function stopPing() {
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+  }
+
+  // ---------- Server -> client messages ----------
+  function handle(msg) {
+    switch (msg.type) {
+      case "ready":
+        // session established; remember which one so an auto-reconnect (network blip)
+        // reattaches to the SAME session instead of spawning a new one.
+        if (msg.sessionId != null) {
+          currentSessionId = msg.sessionId;
+          targetSessionId = msg.sessionId;
+          storageSet(STORAGE.lastSession, String(msg.sessionId));
+        }
+        currentSessionProjectPath = msg.projectPath || null;
+        setStatus("connected", "connected");
+        if (connected && term) send({ type: "resize", cols: term.cols, rows: term.rows });
+        if (typeof onSessionReady === "function") onSessionReady();
+        if (msg.isReconnect) restoreTerminalScrollSoon();
+        if (!msg.isReconnect && !pendingAgentStartId && typeof showFreshStarter === "function") showFreshStarter();
+        if (pendingAgentStartId) {
+          const agentId = pendingAgentStartId;
+          pendingAgentStartId = null;
+          send({ type: "startAgent", agentId });
+          if (typeof hideFreshStarter === "function") hideFreshStarter();
+          if (typeof showAgentLaunchAssist === "function") showAgentLaunchAssist();
+          if (term) term.focus();
+        }
+        break;
+      case "output":
+        if (term && typeof msg.data === "string") term.write(msg.data);
+        break;
+      case "exit":
+        if (term) term.write("\r\n\x1b[33m[process exited]\x1b[0m\r\n");
+        break;
+      case "pong":
+        break;
+      case "error":
+        if (term) term.write(`\r\n\x1b[31m[error] ${msg.message || ""}\x1b[0m\r\n`);
+        if (/auth/i.test(msg.message || "")) showGate(msg.message);
+        break;
+      default:
+        // ignore unknown (forward-compat: detached, etc.)
+        break;
+    }
+  }
+
+  // ---------- REST: agents + projects ----------
+  async function api(path) {
+    // Always include cookies (cookie-based OAuth sessions); add the Bearer header
+    // too when we hold a JS token (static token / token-login session).
+    const headers = token ? { Authorization: "Bearer " + token } : {};
+    const res = await fetch(path, { credentials: "include", headers });
+    if (res.status === 401 || res.status === 403) {
+      const err = new Error("unauthorized"); err.unauthorized = true; throw err;
+    }
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res.json();
+  }
+
+  async function loadAgents() {
+    let list = [];
+    try {
+      const data = await api("/api/agents");
+      list = Array.isArray(data) ? data : (data.agents || []);
+    } catch (e) {
+      if (e.unauthorized) throw e;
+      // leave empty; Start disabled
+    }
+    agentSel.innerHTML = "";
+    if (!list.length) {
+      const opt = document.createElement("option");
+      opt.textContent = "(no agents)"; opt.value = "";
+      agentSel.appendChild(opt);
+      startBtn.disabled = true;
+      syncBarAgent();
+      return;
+    }
+    startBtn.disabled = false;
+    for (const a of list) {
+      const opt = document.createElement("option");
+      opt.value = a.id;
+      opt.textContent = a.name || a.id;
+      agentSel.appendChild(opt);
+    }
+    syncBarAgent();
+  }
+
+  async function loadProjects() {
+    let list = [];
+    try {
+      const data = await api("/api/projects");
+      list = Array.isArray(data) ? data : (data.projects || []);
+    } catch (e) {
+      if (e.unauthorized) throw e;
+    }
+    if (!list.length) { projectSel.style.display = "none"; storageRemove(STORAGE.selectedProject); return; }
+    projectSel.innerHTML = "";
+    const none = document.createElement("option");
+    none.value = ""; none.textContent = "Project…";
+    projectSel.appendChild(none);
+    for (const p of list) {
+      const opt = document.createElement("option");
+      opt.value = p.path || p.name || "";
+      opt.textContent = p.name || p.path || "project";
+      projectSel.appendChild(opt);
+    }
+    const saved = storageGet(STORAGE.selectedProject);
+    if (saved && [...projectSel.options].some((o) => o.value === saved)) projectSel.value = saved;
+    projectSel.style.display = "";
+  }
+
+  // ---------- Start agent ----------
+  projectSel.addEventListener("change", () => {
+    if (projectSel.value) storageSet(STORAGE.selectedProject, projectSel.value);
+    else storageRemove(STORAGE.selectedProject);
+  });
+
+  startBtn.addEventListener("click", () => {
+    const agentId = agentSel.value;
+    if (!agentId) return;
+    const project = selectedProject();
+    if (project && currentSessionProjectPath !== project.path) {
+      if (typeof hideFreshStarter === "function") hideFreshStarter();
+      pendingAgentStartId = agentId;
+      targetSessionId = null;
+      reconnectNow(true);
+      return;
+    }
+    send({ type: "startAgent", agentId });
+    if (typeof hideFreshStarter === "function") hideFreshStarter();
+    if (typeof showAgentLaunchAssist === "function") showAgentLaunchAssist();
+    if (term) term.focus();
+  });
+
+  // ---------- Login gate ----------
+  function showGate(errMsg) {
+    setStatus("disconnected", "disconnected");
+    stopExposureRefresh();
+    manualClose = true;
+    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    gateErr.textContent = errMsg || "";
+    gate.style.display = "flex";
+    setTimeout(() => tokenInput.focus(), 50);
+  }
+
+  function hideGate() { gate.style.display = "none"; }
+
+  // Exchange a token (+ optional 2FA code) for a session (also sets an httpOnly
+  // session cookie). Returns { token } | { needTotp } | { error }.
+  async function tokenLogin(tokenValue, totpCode) {
+    let res, data;
+    try {
+      res = await fetch("/api/auth/login", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tokenValue, totp: totpCode || undefined })
+      });
+      data = await res.json().catch(() => ({}));
+    } catch (e) { return { error: "Network error — is the server running?" }; }
+    if (res.status === 429) return { error: (data && data.message) || "Too many attempts. Try later." };
+    if (data && data.needTotp) return { needTotp: true };
+    if (data && data.ok && data.token) return { token: data.token };
+    return { error: (data && (data.reason || data.message)) || "Invalid token." };
+  }
+
+  async function startSession() {
+    try { await loadAgents(); await loadProjects(); }
+    catch (e) { if (e.unauthorized) { showGate("Authentication failed."); return false; } }
+    hideGate();
+    if (!initTerminal()) { startExposureRefresh(); return false; }
+    startExposureRefresh(); connect(); return true;
+  }
+
+  // Resume an existing cookie session (set by OAuth, or a prior token login).
+  async function cookieResume() {
+    try {
+      const res = await fetch("/api/auth/me", { credentials: "include" });
+      if (res.ok) { token = null; return await startSession(); }
+    } catch (_) {}
+    return false;
+  }
+
+  async function submitToken() {
+    const v = tokenInput.value.trim();
+    if (!v) { gateErr.textContent = "Token required."; return; }
+    const code = totpRow.style.display !== "none" ? totpInput.value.trim() : "";
+    gateBtn.disabled = true; gateErr.textContent = "";
+    const r = await tokenLogin(v, code);
+    gateBtn.disabled = false;
+    if (r.needTotp) {
+      totpRow.style.display = "";
+      gateMsg.textContent = "Two-factor required — enter your 6-digit code.";
+      setTimeout(() => totpInput.focus(), 30);
+      return;
+    }
+    if (r.error) { gateErr.textContent = r.error; return; }
+    token = r.token;
+    await startSession();
+  }
+
+  gateBtn.addEventListener("click", submitToken);
+  tokenInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitToken(); });
+  totpInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitToken(); });
+
+  function wireOauth(btn) {
+    btn.addEventListener("click", () => { window.location.href = "/api/auth/oauth/" + btn.dataset.provider + "/start"; });
+  }
+  wireOauth(oauthGoogle);
+  wireOauth(oauthGithub);
+
+  async function loadLoginConfig() {
+    try {
+      const res = await fetch("/api/auth/config", { credentials: "include" });
+      if (!res.ok) return;
+      const cfg = await res.json();
+      if (cfg.version) {
+        const label = "v" + cfg.version;
+        const gv = $("appVer"), sv = $("appVerSheet");
+        if (gv) gv.textContent = label;
+        if (sv) sv.textContent = label;
+      }
+      const o = (cfg.methods && cfg.methods.oauth) || {};
+      let any = false;
+      if (o.google) { oauthGoogle.style.display = ""; any = true; }
+      if (o.github) { oauthGithub.style.display = ""; any = true; }
+      if (any) oauthRow.style.display = "";
+    } catch (_) {}
+  }
+
+  // ---------- Connect-a-device onboarding ----------
+  const connectBtn = $("connectBtn"), onboard = $("onboard"), obClose = $("obClose");
+  let qrLibPromise = null, tunnelPolling = false;
+  function loadQrLib() {
+    if (window.QRCode) return Promise.resolve();
+    if (qrLibPromise) return qrLibPromise;
+    qrLibPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js";
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("QR library failed to load"));
+      document.head.appendChild(s);
+    });
+    return qrLibPromise;
+  }
+  // The QR carries the access token so the device logs in by scanning. With a
+  // cookie-only (OAuth) session there is no JS token, so it links to the page
+  // and the device logs in there.
+  function loginQuery() { return token ? ("/?token=" + encodeURIComponent(token)) : "/"; }
+  async function showQr(url) {
+    const box = $("obQrBox"), holder = $("obQr");
+    try {
+      await loadQrLib();
+      holder.innerHTML = "";
+      holder.className = "";
+      new window.QRCode(holder, { text: url, width: 196, height: 196, correctLevel: window.QRCode.CorrectLevel.M });
+      box.style.display = "flex";
+    } catch (e) {
+      holder.innerHTML = "";
+      holder.className = "qr-fail";
+      holder.textContent = "QR unavailable. Use the address shown below.";
+      $("obQrCap").textContent = "QR library could not load.";
+      box.style.display = "flex";
+    }
+  }
+  async function openOnboard() {
+    showDialog(onboard, obClose, connectBtn);
+    const port = location.port || (location.protocol === "https:" ? "443" : "80");
+    $("obLocalUrl").textContent = location.origin + "/";
+    $("obLanMsg").innerHTML =
+      'Restart the bridge so it listens on your network — run <code>agent-bridge-console setup</code> and pick ' +
+      '"same Wi-Fi", or add <code>--host 0.0.0.0</code> — then on the other device open ' +
+      '<code>http://&lt;this-computer-ip&gt;:' + port + '/</code> and paste the token.';
+    const phoneMsg = $("obPhoneMsg"), tunnelRow = $("obTunnelRow"), qrCap = $("obQrCap");
+    tunnelRow.innerHTML = "";
+    let sys = null;
+    try { sys = await refreshExposureBadge(); } catch (_) {}
+    const tunnelUrl = sys && sys.tunnel && sys.tunnel.url;
+    const isLocalHost = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+    if (tunnelUrl) {
+      phoneMsg.textContent = "A live internet tunnel is running. Scan to open it from anywhere:";
+      qrCap.textContent = "Point your phone's camera at this code.";
+      showQr(tunnelUrl.replace(/\/+$/, "") + loginQuery());
+    } else if (!isLocalHost) {
+      phoneMsg.textContent = "Your phone must be on the same Wi-Fi as this computer. Scan to open:";
+      qrCap.textContent = "Point your phone's camera at this code.";
+      showQr(location.origin + loginQuery());
+    } else {
+      qrCap.textContent = "";
+      $("obQrBox").style.display = "none";
+      phoneMsg.innerHTML = "This bridge is only listening on this computer, so a phone can't reach it yet. Start a free internet tunnel:";
+      const btn = document.createElement("button");
+      btn.textContent = "Start internet tunnel";
+      btn.className = "primary";
+      btn.addEventListener("click", () => startTunnel(btn));
+      tunnelRow.appendChild(btn);
+      const note = document.createElement("span");
+      note.className = "muted";
+      note.textContent = "Turn on login/2FA first if anyone else could reach it.";
+      tunnelRow.appendChild(note);
+    }
+  }
+  async function startTunnel(btn) {
+    if (tunnelPolling) return;            // ignore a second click while one poll is in flight
+    tunnelPolling = true;
+    btn.disabled = true; btn.textContent = "Starting…";
+    try {
+      await fetch("/api/tunnel/start", { method: "POST", credentials: "include", headers: token ? { Authorization: "Bearer " + token } : {} });
+    } catch (_) {}
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!onboard.classList.contains("open")) { tunnelPolling = false; return; } // panel closed — stop polling
+      let sys; try { sys = await api("/api/system/status"); } catch (_) { continue; }
+      const url = sys && sys.tunnel && sys.tunnel.url;
+      if (url) {
+        tunnelPolling = false;
+        setExposureBadge(classifyExposure(sys));
+        btn.textContent = "Tunnel ready ✓";
+        $("obPhoneMsg").textContent = "Scan to open over the internet:";
+        $("obQrCap").textContent = "Point your phone's camera at this code.";
+        showQr(url.replace(/\/+$/, "") + loginQuery());
+        return;
+      }
+    }
+    tunnelPolling = false;
+    btn.disabled = false; btn.textContent = "Start internet tunnel";
+    $("obPhoneMsg").innerHTML = "The tunnel didn't come up — the tunnel CLI may not be installed. See <code>docs/INSTALL.md</code> (Remote access).";
+  }
+  function closeOnboard() { hideDialog(onboard); }
+  connectBtn.addEventListener("click", openOnboard);
+  obClose.addEventListener("click", closeOnboard);
+  onboard.addEventListener("click", (e) => { if (e.target === onboard) closeOnboard(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && onboard.classList.contains("open")) closeOnboard(); });
+
+  // ---------- Projects: folder-browser picker (reuses GET /api/browse) ----------
+  const projBtn = $("projBtn"), projModal = $("projModal"), pmClose = $("pmClose");
+  let pmCurrent = null;
+  function pmBasename(p) { return p.replace(/[\/\\]+$/, "").split(/[\/\\]/).pop() || p; }
+  async function pmBrowse(p) {
+    const browser = $("pmBrowser"), err = $("pmErr");
+    err.textContent = "";
+    // Raw fetch (not api()) so the server's own message survives a 403 — e.g. a
+    // folder outside the configured allowedPaths returns "Access denied", which is
+    // far more useful than a generic "unauthorized".
+    let res, data;
+    try {
+      res = await fetch("/api/browse" + (p ? "?path=" + encodeURIComponent(p) : ""),
+        { credentials: "include", headers: token ? { Authorization: "Bearer " + token } : {} });
+      data = await res.json().catch(() => ({}));
+    } catch (e) { err.textContent = "Could not reach the server."; return; }
+    if (res.status === 401) { err.textContent = "Session expired — reload to log in again."; return; }
+    if (!res.ok || data.error) { err.textContent = data.error || ("Could not open that folder (HTTP " + res.status + ")."); return; }
+    pmCurrent = data.current;
+    $("pmCrumb").textContent = data.current;
+    $("pmSel").textContent = data.current;
+    // keep the name field in sync with the folder until the user types their own
+    if ($("pmName").dataset.auto !== "0") {
+      $("pmName").value = pmBasename(data.current);
+      $("pmName").dataset.auto = "1";
+    }
+    browser.innerHTML = "";
+    if (data.parent) {
+      const up = document.createElement("div");
+      up.className = "pm-row up"; up.textContent = "⬆  ..";
+      up.addEventListener("click", () => pmBrowse(data.parent));
+      browser.appendChild(up);
+    }
+    if (!data.folders.length) {
+      const none = document.createElement("div");
+      none.className = "pm-row"; none.style.cursor = "default"; none.textContent = "(no subfolders here)";
+      browser.appendChild(none);
+    }
+    for (const f of data.folders) {
+      const row = document.createElement("div");
+      row.className = "pm-row"; row.textContent = "📁  " + f.name;
+      row.addEventListener("click", () => pmBrowse(f.path));
+      browser.appendChild(row);
+    }
+  }
+  async function pmLoadList() {
+    const ul = $("pmList");
+    ul.innerHTML = "";
+    let list = [];
+    try { const d = await api("/api/projects"); list = d.projects || []; } catch (_) {}
+    $("pmEmpty").style.display = list.length ? "none" : "";
+    for (const p of list) {
+      const li = document.createElement("li");
+      const nm = document.createElement("span"); nm.className = "pm-nm"; nm.textContent = p.name;
+      const pa = document.createElement("span"); pa.className = "pm-pa"; pa.textContent = p.path;
+      const del = document.createElement("button"); del.className = "pm-del"; del.textContent = "✕"; del.title = "Remove";
+      del.addEventListener("click", () => pmDelete(p.name));
+      li.appendChild(nm); li.appendChild(pa); li.appendChild(del);
+      ul.appendChild(li);
+    }
+  }
+  async function pmAddProject() {
+    const err = $("pmErr"), name = $("pmName").value.trim();
+    if (!pmCurrent) { err.textContent = "Pick a folder first."; return; }
+    if (!name) { err.textContent = "Give the project a name."; return; }
+    err.textContent = "";
+    let res, data;
+    try {
+      res = await fetch("/api/projects", { method: "POST", credentials: "include",
+        headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
+        body: JSON.stringify({ name: name, path: pmCurrent }) });
+      data = await res.json().catch(() => ({}));
+    } catch (e) { err.textContent = "Network error."; return; }
+    if (!res.ok || data.error) { err.textContent = data.error || ("HTTP " + res.status); return; }
+    $("pmName").value = ""; $("pmName").dataset.auto = "1";
+    await pmLoadList();
+    try { await loadProjects(); } catch (_) {}   // refresh the toolbar dropdown
+  }
+  async function pmDelete(name) {
+    try {
+      await fetch("/api/projects/" + encodeURIComponent(name), { method: "DELETE", credentials: "include",
+        headers: token ? { Authorization: "Bearer " + token } : {} });
+    } catch (_) {}
+    await pmLoadList();
+    try { await loadProjects(); } catch (_) {}
+  }
+  function openProjects() {
+    showDialog(projModal, pmClose, projBtn);
+    $("pmErr").textContent = "";
+    $("pmName").value = ""; $("pmName").dataset.auto = "1";
+    pmLoadList();
+    pmBrowse(null);   // start at the server's home / first allowed base
+  }
+  function closeProjects() { hideDialog(projModal); }
+  $("pmName").addEventListener("input", () => { $("pmName").dataset.auto = "0"; });
+  projBtn.addEventListener("click", openProjects);
+  pmClose.addEventListener("click", closeProjects);
+  projModal.addEventListener("click", (e) => { if (e.target === projModal) closeProjects(); });
+  $("pmAdd").addEventListener("click", pmAddProject);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && projModal.classList.contains("open")) closeProjects(); });
+
+  // ---------- Secrets: write API keys into a project's .env.local ----------
+  const secBtn = $("secBtn"), secModal = $("secModal"), secClose = $("secClose");
+  let secRaw = "";      // current raw .env.local text for the selected project
+  let secPath = null;   // absolute path of that .env.local
+  let secLoadFailed = false;  // true when the existing file couldn't be read → block writes so we never clobber it
+  const VALID_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+  function secStripQuotes(v) {
+    v = v.trim();
+    if (v.length >= 2 && ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))) return v.slice(1, -1);
+    return v;
+  }
+  function secParse(raw) {
+    const out = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+      if (m) out.push({ key: m[1], value: secStripQuotes(m[2]) });
+    }
+    return out;
+  }
+  function secFormatValue(v) {
+    // bare when safe, else double-quote with escaping — so a value can never inject a new line/var
+    return /^[A-Za-z0-9_./:@+-]*$/.test(v) ? v : '"' + v.replace(/(["\\])/g, "\\$1") + '"';
+  }
+  function secSetLine(raw, key, value) {
+    const lines = raw.split(/\r?\n/);
+    const re = new RegExp("^\\s*" + key + "\\s*=");   // key is VALID_KEY-checked → no regex injection
+    const newLine = key + "=" + secFormatValue(value);
+    let replaced = false;
+    for (let i = 0; i < lines.length; i++) { if (re.test(lines[i])) { lines[i] = newLine; replaced = true; break; } }
+    if (!replaced) {
+      if (lines.length && lines[lines.length - 1].trim() === "") lines[lines.length - 1] = newLine;
+      else lines.push(newLine);
+    }
+    return lines.join("\n").replace(/\n*$/, "\n");
+  }
+  function secDelLine(raw, key) {
+    const re = new RegExp("^\\s*" + key + "\\s*=");
+    return raw.split(/\r?\n/).filter((l) => !re.test(l)).join("\n").replace(/\n*$/, "\n");
+  }
+
+  async function secLoadProjects() {
+    const sel = $("secProj");
+    sel.innerHTML = "";
+    let list = [];
+    try { const d = await api("/api/projects"); list = d.projects || []; } catch (_) {}
+    if (!list.length) { $("secNoProj").style.display = ""; $("secEditor").style.display = "none"; return; }
+    $("secNoProj").style.display = "none"; $("secEditor").style.display = "";
+    for (const p of list) {
+      const o = document.createElement("option");
+      o.value = p.path; o.textContent = p.name + "  (" + p.path + ")";
+      sel.appendChild(o);
+    }
+    if (projectSel && projectSel.value && [...sel.options].some((o) => o.value === projectSel.value)) sel.value = projectSel.value;
+    await secLoadEnv();
+  }
+  function secSetEnabled(on) {
+    $("secKey").disabled = !on; $("secVal").disabled = !on; $("secAdd").disabled = !on;
+  }
+  async function secLoadEnv() {
+    secPath = $("secProj").value.replace(/[\/\\]+$/, "") + "/.env.local";
+    $("secTarget").textContent = secPath;
+    $("secErr").textContent = "";
+    secRaw = "";
+    secLoadFailed = false;
+    // Probe the exact hidden file path without using the read endpoint first:
+    // /api/explorer/tree returns a 200 JSON error for "missing" or "not a directory",
+    // so a normal first-open state does not create a noisy browser 404.
+    let info;
+    try {
+      info = await api("/api/explorer/tree?path=" + encodeURIComponent(secPath));
+    } catch (e) {
+      secLoadFailed = true;
+      $("secErr").textContent = e && e.unauthorized
+        ? "Session expired — reload to log in again."
+        : "Couldn't reach the server — editing disabled so existing keys stay safe.";
+      secSetEnabled(false); secRender(); return;
+    }
+    if (info && info.error === "Path does not exist") {
+      secSetEnabled(true);
+      secRender();
+      return;
+    }
+    if (!info || info.error !== "Not a directory") {
+      secLoadFailed = true;
+      $("secErr").textContent = "Couldn't read this folder's .env.local — editing disabled so existing keys aren't overwritten.";
+      secSetEnabled(false); secRender(); return;
+    }
+
+    // Existing .env.local confirmed; read it. Any error here is real, not the
+    // normal "no file yet" state, so block writes rather than clobbering contents.
+    // On any other error we do NOT know the current contents, so we block editing —
+    // otherwise the next Save would write only the new key and wipe the rest.
+    let res;
+    try {
+      res = await fetch("/api/explorer/read?path=" + encodeURIComponent(secPath),
+        { credentials: "include", headers: token ? { Authorization: "Bearer " + token } : {} });
+    } catch (e) {
+      secLoadFailed = true;
+      $("secErr").textContent = "Couldn't reach the server — editing disabled so existing keys stay safe.";
+      secSetEnabled(false); secRender(); return;
+    }
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      secRaw = typeof data.content === "string" ? data.content : "";
+    } else {
+      secLoadFailed = true;
+      $("secErr").textContent = res.status === 401
+        ? "Session expired — reload to log in again."
+        : "Couldn't read this folder's .env.local — editing disabled so existing keys aren't overwritten.";
+      secSetEnabled(false); secRender(); return;
+    }
+    secSetEnabled(true);
+    secRender();
+  }
+  function secRender() {
+    const ul = $("secList");
+    ul.innerHTML = "";
+    const entries = secParse(secRaw);
+    $("secEmpty").style.display = entries.length ? "none" : "";
+    for (const e of entries) {
+      const li = document.createElement("li");
+      const k = document.createElement("span"); k.className = "sec-k"; k.textContent = e.key;
+      const v = document.createElement("span"); v.className = "sec-v"; v.textContent = "••••••••"; v.dataset.real = e.value; v.dataset.shown = "0";
+      const eye = document.createElement("button"); eye.className = "sec-eye"; eye.textContent = "👁"; eye.title = "Show / hide";
+      eye.addEventListener("click", () => { const sh = v.dataset.shown === "1"; v.textContent = sh ? "••••••••" : (v.dataset.real || "(empty)"); v.dataset.shown = sh ? "0" : "1"; });
+      const del = document.createElement("button"); del.className = "sec-del"; del.textContent = "✕"; del.title = "Remove";
+      del.addEventListener("click", () => secRemove(e.key));
+      li.appendChild(k); li.appendChild(v); li.appendChild(eye); li.appendChild(del);
+      ul.appendChild(li);
+    }
+  }
+  async function secWrite() {
+    const res = await fetch("/api/explorer/write", { method: "POST", credentials: "include",
+      headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
+      body: JSON.stringify({ path: secPath, content: secRaw }) });
+    if (res.status === 401) { closeSecrets(); showGate("Session expired — please log in again."); throw new Error("session expired"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error || ("HTTP " + res.status));
+  }
+  async function secAdd() {
+    const err = $("secErr"), key = $("secKey").value.trim();
+    if (secLoadFailed) { err.textContent = "Can't save — the current .env.local couldn't be read. Re-open Secrets and try again."; return; }
+    if (!VALID_KEY.test(key)) { err.textContent = "Key must be letters/digits/underscores, e.g. OPENAI_API_KEY."; return; }
+    const val = $("secVal").value.replace(/[\r\n]+/g, "");   // a secret is single-line
+    err.textContent = "";
+    const prev = secRaw;
+    secRaw = secSetLine(secRaw, key, val);
+    try { await secWrite(); } catch (e) { secRaw = prev; err.textContent = "Could not save: " + e.message; return; }
+    $("secKey").value = ""; $("secVal").value = "";
+    secRender();
+  }
+  async function secRemove(key) {
+    const prev = secRaw;
+    secRaw = secDelLine(secRaw, key);
+    try { await secWrite(); } catch (e) { secRaw = prev; $("secErr").textContent = "Could not save: " + e.message; return; }
+    secRender();
+  }
+  function openSecrets() { showDialog(secModal, secClose, secBtn); $("secErr").textContent = ""; $("secKey").value = ""; $("secVal").value = ""; secLoadProjects(); }
+  function closeSecrets() { hideDialog(secModal); }
+  secBtn.addEventListener("click", openSecrets);
+  secClose.addEventListener("click", closeSecrets);
+  secModal.addEventListener("click", (e) => { if (e.target === secModal) closeSecrets(); });
+  $("secProj").addEventListener("change", secLoadEnv);
+  $("secAdd").addEventListener("click", secAdd);
+  $("secVal").addEventListener("keydown", (e) => { if (e.key === "Enter") secAdd(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && secModal.classList.contains("open")) closeSecrets(); });
+
+  // ---------- Files: explorer + code/markdown editor ----------
+  (function setupFiles() {
+    const fileExp = $("fileExp"), fxTree = $("fxTree"), fxCrumb = $("fxCrumb");
+    const fxTa = $("fxTa"), fxPrev = $("fxPrev"), fxEmpty = $("fxEmpty");
+    const fxEditbar = $("fxEditbar"), fxFname = $("fxFname"), fxModes = $("fxModes");
+    const fxDialog = $("fxDialog"), fxDialogForm = $("fxDialogForm"), fxDialogInput = $("fxDialogInput");
+    const fxDialogTitle = $("fxDialogTitle"), fxDialogMsg = $("fxDialogMsg"), fxDialogErr = $("fxDialogErr");
+    const fxDialogOk = $("fxDialogOk"), fxDialogCancel = $("fxDialogCancel");
+    let fxCwd = null, fxFile = null, fxDirty = false, fxMode = "edit", mdReady = null, flashT = null, fxOpenedContent = null;
+    let fxDialogResolve = null, fxDialogValidate = null, fxDialogNeedsInput = false;
+
+    function aFetch(p, opts) {
+      opts = opts || {};
+      opts.credentials = "include";
+      opts.headers = Object.assign(opts.headers || {}, token ? { Authorization: "Bearer " + token } : {});
+      return fetch(p, opts);
+    }
+    function onAuthErr() { closeFiles(true); showGate("Session expired — please log in again."); }
+    function cleanName(v) { return String(v || "").trim(); }
+    function validateName(name) {
+      if (!name) return "Enter a name.";
+      if (name === "." || name === "..") return "Use a real name.";
+      if (/[\/\\]/.test(name)) return "Name cannot include slashes.";
+      return "";
+    }
+    function closeFxDialog(value) {
+      if (!fxDialogResolve) return;
+      const resolve = fxDialogResolve;
+      fxDialogResolve = null;
+      fxDialogValidate = null;
+      hideDialog(fxDialog);
+      fxDialogErr.textContent = "";
+      resolve(value);
+    }
+    function askFileAction(opts) {
+      opts = opts || {};
+      return new Promise((resolve) => {
+        fxDialogResolve = resolve;
+        fxDialogValidate = opts.validate || null;
+        fxDialogNeedsInput = !!opts.needsInput;
+        fxDialogTitle.textContent = opts.title || "File action";
+        fxDialogMsg.textContent = opts.message || "";
+        fxDialogInput.style.display = fxDialogNeedsInput ? "" : "none";
+        fxDialogInput.value = opts.value || "";
+        fxDialogInput.placeholder = opts.placeholder || "";
+        fxDialogErr.textContent = "";
+        fxDialogOk.textContent = opts.okText || "OK";
+        fxDialogOk.classList.toggle("danger", !!opts.danger);
+        showDialog(fxDialog, () => fxDialogNeedsInput ? fxDialogInput : fxDialogOk);
+        if (fxDialogNeedsInput) setTimeout(() => fxDialogInput.select(), 0);
+      });
+    }
+    fxDialogForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!fxDialogResolve) return;
+      if (!fxDialogNeedsInput) { closeFxDialog(true); return; }
+      const v = cleanName(fxDialogInput.value);
+      const err = fxDialogValidate ? fxDialogValidate(v) : "";
+      if (err) { fxDialogErr.textContent = err; fxDialogInput.focus(); return; }
+      closeFxDialog(v);
+    });
+    fxDialogCancel.addEventListener("click", () => closeFxDialog(null));
+    fxDialog.addEventListener("click", (e) => { if (e.target === fxDialog) closeFxDialog(null); });
+
+    function fileError(msg) {
+      return askFileAction({
+        title: "File error",
+        message: msg || "File action failed.",
+        okText: "OK"
+      });
+    }
+    function askDiscard(action) {
+      return askFileAction({
+        title: "Unsaved changes",
+        message: "Discard unsaved changes" + (action ? " and " + action : "") + "?",
+        okText: "Discard",
+        danger: true
+      });
+    }
+
+    async function loadTree(p) {
+      try {
+        const r = await aFetch("/api/explorer/tree" + (p ? "?path=" + encodeURIComponent(p) : ""));
+        if (r.status === 401) return onAuthErr();
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.error) { fxTree.textContent = d.error || ("Could not open folder (HTTP " + r.status + ")."); return; }
+        fxCwd = d.path; fxCrumb.textContent = d.path;
+        fxTree.innerHTML = "";
+        if (d.parent) {
+          const up = document.createElement("div"); up.className = "fx-row up";
+          up.innerHTML = '<span>⬆</span>'; const u = document.createElement("span"); u.className = "fx-nm"; u.textContent = ".."; up.appendChild(u);
+          up.addEventListener("click", () => loadTree(d.parent)); fxTree.appendChild(up);
+        }
+        for (const it of d.items) {
+          const row = document.createElement("div"); row.className = "fx-row" + (fxFile && it.path === fxFile ? " active" : "");
+          const ic = document.createElement("span"); ic.textContent = it.isDirectory ? "📁" : (it.type === "markdown" ? "📝" : "📄"); row.appendChild(ic);
+          const nm = document.createElement("span"); nm.className = "fx-nm"; nm.textContent = it.name; row.appendChild(nm);
+          const act = document.createElement("span"); act.className = "fx-act";
+          const rn = document.createElement("button"); rn.textContent = "✏"; rn.title = "Rename";
+          rn.type = "button"; rn.setAttribute("aria-label", "Rename " + it.name);
+          rn.addEventListener("click", (e) => { e.stopPropagation(); renameItem(it); });
+          const dl = document.createElement("button"); dl.textContent = "🗑"; dl.title = "Delete";
+          dl.type = "button"; dl.className = "danger"; dl.setAttribute("aria-label", "Delete " + it.name);
+          dl.addEventListener("click", (e) => { e.stopPropagation(); deleteItem(it); });
+          act.appendChild(rn); act.appendChild(dl); row.appendChild(act);
+          row.addEventListener("click", () => { if (it.isDirectory) loadTree(it.path); else openFile(it.path); });
+          fxTree.appendChild(row);
+        }
+      } catch (e) { if (!fxTree.children.length) fxTree.textContent = "Network error — tap ↻ to retry."; }
+    }
+
+    async function openFile(p) {
+      if (fxDirty && !(await askDiscard("open another file"))) return;
+      try {
+        const r = await aFetch("/api/explorer/read?path=" + encodeURIComponent(p));
+        if (r.status === 401) return onAuthErr();
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.success) { await fileError(d.error || ("Could not open file (HTTP " + r.status + ").")); return; }
+        fxFile = d.path; fxDirty = false;
+        fxFname.textContent = d.name; fxFname.classList.remove("dirty");
+        fxTa.value = d.content; fxOpenedContent = d.content; fxEditbar.style.display = ""; fxEmpty.style.display = "none";
+        const md = /\.(md|markdown)$/i.test(d.name);
+        fxModes.style.display = md ? "" : "none";
+        setMode(md ? fxMode : "edit");
+        loadTree(fxCwd);
+      } catch (e) { await fileError("Could not open file — network error."); }
+    }
+
+    function setMode(m) {
+      fxMode = m; fxEmpty.style.display = "none";
+      fileExp.classList.toggle("fx-preview-mode", m === "preview");
+      [].forEach.call(fxModes.children, (b) => b.classList.toggle("on", b.dataset.mode === m));
+      if (m === "edit") { fxTa.style.display = ""; fxPrev.style.display = "none"; }
+      else if (m === "preview") { fxTa.style.display = "none"; fxPrev.style.display = ""; renderPreview(); }
+      else { fxTa.style.display = ""; fxPrev.style.display = ""; renderPreview(); }
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = src; s.onload = () => resolve(true); s.onerror = () => resolve(false);
+        document.head.appendChild(s);
+      });
+    }
+    function loadMd() {
+      if (mdReady) return mdReady;
+      mdReady = (async () => {
+        if (!window.marked) await loadScript("https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js");
+        if (!window.DOMPurify) await loadScript("https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js");
+      })();
+      return mdReady;
+    }
+    function showRaw(note) {
+      const pre = document.createElement("pre");
+      pre.textContent = fxTa.value;
+      fxPrev.innerHTML = "";
+      if (note) {
+        const msg = document.createElement("div");
+        msg.className = "fx-preview-note";
+        msg.textContent = note;
+        fxPrev.appendChild(msg);
+      }
+      fxPrev.appendChild(pre);
+    }
+    async function renderPreview() {
+      await loadMd();
+      // Render markdown, then ALWAYS sanitize before inserting. The bridge can be shared
+      // over a tunnel / multiple viewers, so a malicious .md must never run script. If
+      // either library failed to load, fall back to raw text — never unsanitized HTML.
+      if (window.marked && window.DOMPurify) {
+        try { fxPrev.innerHTML = window.DOMPurify.sanitize(window.marked.parse(fxTa.value)); return; } catch (_) {}
+      }
+      showRaw("Markdown preview library did not load. Showing raw Markdown.");
+    }
+
+    fxTa.addEventListener("input", () => { fxDirty = true; fxFname.classList.add("dirty"); if (fxMode !== "edit") renderPreview(); });
+
+    async function save() {
+      if (!fxFile) return;
+      try {
+        // Guard against silently clobbering an external change — the terminal or an
+        // agent may have edited the same file since we opened it.
+        if (fxOpenedContent !== null) {
+          try {
+            const cur = await aFetch("/api/explorer/read?path=" + encodeURIComponent(fxFile));
+            if (cur.ok) {
+              const cd = await cur.json();
+              if (cd.success && cd.content !== fxOpenedContent && cd.content !== fxTa.value) {
+                const overwrite = await askFileAction({
+                  title: "File changed",
+                  message: "This file changed on disk since you opened it. Overwrite it with your version?",
+                  okText: "Overwrite",
+                  danger: true
+                });
+                if (!overwrite) return;
+              }
+            }
+          } catch (_) { /* the change-check is best-effort; proceed to save */ }
+        }
+        const r = await aFetch("/api/explorer/write", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: fxFile, content: fxTa.value }) });
+        if (r.status === 401) return onAuthErr();
+        const d = await r.json();
+        if (d.success) { fxDirty = false; fxOpenedContent = fxTa.value; fxFname.classList.remove("dirty"); flash("Saved"); } else await fileError(d.error || "Save failed");
+      } catch (e) { await fileError("Save failed"); }
+    }
+    function flash(msg) { const s = $("fxSave"); const o = s.dataset.o || s.textContent; s.dataset.o = o; s.textContent = "✓ " + msg; clearTimeout(flashT); flashT = setTimeout(() => { s.textContent = o; }, 1200); }
+
+    async function newFile() {
+      if (!fxCwd) return;
+      const name = await askFileAction({
+        title: "New file",
+        message: "Create a file in the current folder.",
+        placeholder: "notes.md",
+        okText: "Create",
+        needsInput: true,
+        validate: validateName
+      });
+      if (!name) return;
+      const p = fxCwd.replace(/\/$/, "") + "/" + name;
+      const r = await aFetch("/api/file", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: p, content: "" }) });
+      const d = await r.json(); if (d.success) { await loadTree(fxCwd); openFile(p); } else await fileError(d.error || "Could not create file");
+    }
+    async function newFolder() {
+      if (!fxCwd) return;
+      const name = await askFileAction({
+        title: "New folder",
+        message: "Create a folder in the current folder.",
+        placeholder: "screenshots",
+        okText: "Create",
+        needsInput: true,
+        validate: validateName
+      });
+      if (!name) return;
+      const p = fxCwd.replace(/\/$/, "") + "/" + name;
+      const r = await aFetch("/api/folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: p }) });
+      const d = await r.json(); if (d.success) loadTree(fxCwd); else await fileError(d.error || "Could not create folder");
+    }
+    async function renameItem(it) {
+      const nn = await askFileAction({
+        title: "Rename",
+        message: "Rename " + it.name + ".",
+        value: it.name,
+        okText: "Rename",
+        needsInput: true,
+        validate: validateName
+      });
+      if (!nn || nn === it.name) return;
+      const np = it.path.slice(0, it.path.length - it.name.length) + nn;
+      const r = await aFetch("/api/explorer/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ oldPath: it.path, newPath: np }) });
+      const d = await r.json(); if (d.success) { if (fxFile === it.path) { fxFile = np; fxFname.textContent = nn; } loadTree(fxCwd); } else await fileError(d.error || "Rename failed");
+    }
+    async function deleteItem(it) {
+      const ok = await askFileAction({
+        title: "Delete",
+        message: "Delete " + it.name + (it.isDirectory ? " and everything in it?" : "?"),
+        okText: "Delete",
+        danger: true
+      });
+      if (!ok) return;
+      const r = await aFetch("/api/file?path=" + encodeURIComponent(it.path), { method: "DELETE" });
+      const d = await r.json();
+      if (d.success) { if (fxFile === it.path) { fxFile = null; fxEditbar.style.display = "none"; fxTa.style.display = "none"; fxPrev.style.display = "none"; fxEmpty.style.display = ""; } loadTree(fxCwd); } else await fileError(d.error || "Delete failed");
+    }
+    function download() {
+      if (!fxFile) return; const blob = new Blob([fxTa.value], { type: "text/plain;charset=utf-8" });
+      const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = fxFname.textContent || "file.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000);
+    }
+
+    function openFiles() { showDialog(fileExp, $("fxClose"), $("filesBtn")); const start = (projectSel && projectSel.value) || null; loadTree(start || null); }
+    async function closeFiles(force) { if (!force && fxDirty && !(await askDiscard("close Files"))) return; hideDialog(fileExp); }
+
+    $("filesBtn").addEventListener("click", openFiles);
+    $("fxClose").addEventListener("click", () => closeFiles(false));
+    $("fxRefresh").addEventListener("click", () => loadTree(fxCwd));
+    $("fxNewFile").addEventListener("click", newFile);
+    $("fxNewFolder").addEventListener("click", newFolder);
+    $("fxSave").addEventListener("click", save);
+    $("fxDownload").addEventListener("click", download);
+    $("fxRename").addEventListener("click", () => { if (fxFile) renameItem({ path: fxFile, name: fxFname.textContent, isDirectory: false }); });
+    $("fxDelete").addEventListener("click", () => { if (fxFile) deleteItem({ path: fxFile, name: fxFname.textContent, isDirectory: false }); });
+    [].forEach.call(fxModes.children, (b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    document.addEventListener("keydown", (e) => {
+      if (!fileExp.classList.contains("open")) return;
+      if (fxDialog.classList.contains("open") && e.key === "Escape") { e.preventDefault(); closeFxDialog(null); }
+      else if ((e.metaKey || e.ctrlKey) && (e.key === "s" || e.key === "S")) { e.preventDefault(); save(); }
+      else if (e.key === "Escape" && document.activeElement !== fxTa) closeFiles(false);
+    });
+  })();
+
+  // ---------- Push notifications (opt-in) ----------
+  (function setupPush() {
+    const notifBtn = $("notifBtn"), notifModal = $("notifModal"), notifClose = $("notifClose");
+    const notifStatus = $("notifStatus"), notifSummary = $("notifSummary"), notifEnable = $("notifEnable");
+    const notifModes = $("notifModes");
+    if (!notifBtn) return;
+    const supported = window.isSecureContext && ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window);
+    if (!supported) { notifBtn.style.display = "none"; return; } // push needs a secure context (https / localhost)
+    let swReg = null;
+    let notifSubscribed = false;
+    let notifBusy = false;
+    const PUSH_MODES = {
+      all: { label: "All updates", toolbar: "🔔 All", summary: "This device shows progress, done, and question notifications." },
+      important: { label: "Important", toolbar: "🔔 Important", summary: "This device shows done and question notifications." },
+      quiet: { label: "Quiet", toolbar: "🔕 Quiet", summary: "This device shows only question notifications." },
+      paused: { label: "Paused", toolbar: "🔕 Paused", summary: "This device suppresses all bridge notifications." }
+    };
+    navigator.serviceWorker.register("/sw.js").then((r) => { swReg = r; syncPushPrefs(); refreshPushStatus(); }).catch(() => {});
+
+    function pf(p, opts) { opts = opts || {}; opts.credentials = "include"; opts.headers = Object.assign(opts.headers || {}, token ? { Authorization: "Bearer " + token } : {}); return fetch(p, opts); }
+    function b64ToU8(b64) { const pad = "=".repeat((4 - (b64.length % 4)) % 4); const s = (b64 + pad).replace(/-/g, "+").replace(/_/g, "/"); const raw = atob(s); const u = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i); return u; }
+
+    function pushMode() {
+      const mode = storageGet(STORAGE.pushMode) || "all";
+      return PUSH_MODES[mode] ? mode : "all";
+    }
+    function pushPrefs() { return { mode: pushMode() }; }
+    async function syncPushPrefs() {
+      try {
+        swReg = swReg || await navigator.serviceWorker.ready;
+        const target = (swReg && swReg.active) || navigator.serviceWorker.controller;
+        if (target && target.postMessage) target.postMessage({ type: "aabPushPrefs", prefs: pushPrefs() });
+      } catch (_) {}
+    }
+    function renderPushUi() {
+      const mode = pushMode();
+      const info = PUSH_MODES[mode];
+      notifBtn.textContent = notifSubscribed ? info.toolbar : "🔔 알림";
+      notifBtn.title = notifSubscribed
+        ? ("Notifications on this device: " + info.label)
+        : "Set up push notifications for this device";
+      if (notifSummary) notifSummary.textContent = info.summary;
+      if (notifModes) {
+        Array.from(notifModes.querySelectorAll("[data-push-mode]")).forEach((btn) => {
+          const on = btn.dataset.pushMode === mode;
+          btn.classList.toggle("on", on);
+          btn.setAttribute("aria-checked", on ? "true" : "false");
+        });
+      }
+      const perm = Notification.permission || "default";
+      if (notifStatus) {
+        const label = document.createElement("b");
+        const text = document.createTextNode(
+          perm === "denied" ? " in browser settings." :
+          notifSubscribed ? " on this device." :
+          perm === "granted" ? " to enable on this device." :
+          " on this device."
+        );
+        label.textContent = perm === "denied" ? "Blocked" : notifSubscribed ? "Enabled" : perm === "granted" ? "Ready" : "Not enabled";
+        notifStatus.replaceChildren(label, text);
+      }
+      if (notifEnable) notifEnable.textContent = notifSubscribed ? "Send test notification" : "Enable on this device";
+    }
+    async function refreshPushStatus() {
+      try {
+        swReg = swReg || await navigator.serviceWorker.ready;
+        const sub = swReg && swReg.pushManager ? await swReg.pushManager.getSubscription() : null;
+        notifSubscribed = !!sub;
+      } catch (_) { notifSubscribed = false; }
+      renderPushUi();
+    }
+    function setPushMode(mode) {
+      if (!PUSH_MODES[mode]) return;
+      storageSet(STORAGE.pushMode, mode);
+      renderPushUi();
+      syncPushPrefs();
+      toast("Notification mode: " + PUSH_MODES[mode].label);
+    }
+    function openNotif() {
+      showDialog(notifModal, notifEnable, notifBtn);
+      renderPushUi();
+      refreshPushStatus();
+      syncPushPrefs();
+    }
+    function closeNotif() { hideDialog(notifModal); }
+
+    async function enableOrTest() {
+      if (notifBusy) return;
+      notifBusy = true;
+      notifBtn.disabled = true;
+      notifEnable.disabled = true;
+      const modeInfo = PUSH_MODES[pushMode()];
+      notifBtn.textContent = "🔔 Setting...";
+      notifEnable.textContent = notifSubscribed ? "Sending..." : "Enabling...";
+      function fail(msg) {
+        notifBusy = false;
+        notifBtn.disabled = false;
+        notifEnable.disabled = false;
+        renderPushUi();
+        toast(msg, true);
+      }
+      try {
+        swReg = swReg || await navigator.serviceWorker.ready;
+        if (notifSubscribed) {
+          const tr = await pf("/api/push/test", { method: "POST" });
+          if (!tr.ok) { fail("Test notification failed."); return; }
+          notifBusy = false;
+          notifBtn.disabled = false;
+          notifEnable.disabled = false;
+          renderPushUi();
+          toast("Test notification sent. Mode: " + modeInfo.label + ".");
+          return;
+        }
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") { fail("알림 권한이 꺼져 있어요. 브라우저 설정에서 이 사이트의 알림을 허용해 주세요."); return; }
+        const vr = await pf("/api/push/vapid");
+        if (!vr.ok) { fail("이 서버에서는 푸시 알림을 쓸 수 없습니다."); return; }
+        const { publicKey } = await vr.json();
+        if (!publicKey) { fail("푸시 키를 받지 못했습니다."); return; }
+        const sub = await swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(publicKey) });
+        const sr = await pf("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: sub }) });
+        if (!sr.ok) { fail("기기 등록에 실패했습니다."); return; }
+        await syncPushPrefs();
+        await pf("/api/push/test", { method: "POST" }).catch(() => {}); // immediate confirmation buzz
+        notifSubscribed = true;
+        notifBusy = false;
+        notifBtn.disabled = false;
+        notifEnable.disabled = false;
+        renderPushUi();
+        toast("알림이 켜졌어요. Mode: " + modeInfo.label + ".");
+      } catch (e) {
+        fail("알림 설정 실패: " + ((e && e.message) || e));
+      }
+    }
+    if (notifModes) notifModes.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest && e.target.closest("[data-push-mode]");
+      if (btn) setPushMode(btn.dataset.pushMode);
+    });
+    notifBtn.addEventListener("click", openNotif);
+    notifClose.addEventListener("click", closeNotif);
+    notifEnable.addEventListener("click", enableOrTest);
+    notifModal.addEventListener("click", (e) => { if (e.target === notifModal) closeNotif(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && notifModal.classList.contains("open")) closeNotif(); });
+    renderPushUi();
+  })();
+
+  // ---------- Mobile input dock: key bar · compose box · image · sessions ----------
+  (function setupDock() {
+    const dock = $("dock"), agentbar = $("agentbar"), quickbar = $("quickbar"), keybar = $("keybar"), dockToggle = $("dockToggle");
+    const ci = $("composeInput"), sendBtn = $("composeSend"), attachBtn = $("composeAttach"), imgFile = $("imgFile");
+    const starterPanel = $("starterPanel"), starterAgent = $("starterAgent"), starterHide = $("starterHide");
+    const termwrap = $("termwrap"), sessModal = $("sessModal"), sxList = $("sxList"), sxFilter = $("sxFilter"), sxCount = $("sxCount");
+    let draftSessionKey = null;
+    let historyIndex = -1;
+    let historyRecallActive = false;
+    const commandHistory = Object.create(null);
+    let sessionList = [];
+
+    // ---- quick commands: safe, non-destructive one-tap commands for a fresh shell ----
+    const QUICK_COMMANDS = ["pwd", "ls", "git status", "whoami"];
+    function historyKey() { return String(currentSessionId || "pending"); }
+    function historyList() {
+      const key = historyKey();
+      if (!commandHistory[key]) commandHistory[key] = [];
+      return commandHistory[key];
+    }
+    function rememberCommand(text) {
+      const v = String(text || "").trim();
+      if (!v) return;
+      const list = historyList();
+      if (list[list.length - 1] !== v) list.push(v);
+      while (list.length > 30) list.shift();
+      historyIndex = list.length;
+      historyRecallActive = false;
+    }
+    function resetHistoryCursor() {
+      historyIndex = historyList().length;
+      historyRecallActive = false;
+    }
+    function recallHistory(delta) {
+      const list = historyList();
+      if (!list.length) return false;
+      historyIndex = Math.max(0, Math.min(list.length, historyIndex + delta));
+      ci.value = historyIndex >= list.length ? "" : list[historyIndex];
+      historyRecallActive = historyIndex < list.length;
+      autogrow();
+      saveComposeDraft();
+      return true;
+    }
+    function canRecallHistory() {
+      const value = ci.value || "";
+      if (typeof ci.selectionStart === "number" && typeof ci.selectionEnd === "number" && ci.selectionStart !== ci.selectionEnd) return false;
+      if (value.indexOf("\n") === -1) return true;
+      const list = historyList();
+      return historyRecallActive && historyIndex >= 0 && historyIndex < list.length && value === list[historyIndex];
+    }
+    function caretAtFirstLine() {
+      const pos = ci.selectionStart;
+      if (typeof pos !== "number") return true;
+      return (ci.value || "").slice(0, pos).indexOf("\n") === -1;
+    }
+    function caretAtLastLine() {
+      const pos = ci.selectionEnd;
+      if (typeof pos !== "number") return true;
+      return (ci.value || "").slice(pos).indexOf("\n") === -1;
+    }
+    function sendText(text) {
+      if (!String(text || "").trim()) return false;
+      if (!send({ type: "sendToAgent", text })) { toast("Not connected", true); return false; }
+      hideStarter();
+      rememberCommand(text);
+      return true;
+    }
+    function updateStarterAgent() {
+      if (!starterAgent) return;
+      const opt = agentSel && agentSel.options && agentSel.options[agentSel.selectedIndex];
+      starterAgent.textContent = opt && opt.value ? ("Start " + (opt.textContent || opt.value)) : "Start agent";
+      starterAgent.disabled = !agentSel || !agentSel.value;
+    }
+    function showStarter() {
+      if (!starterPanel) return;
+      updateStarterAgent();
+      starterPanel.classList.add("open");
+    }
+    function hideStarter() {
+      if (starterPanel) starterPanel.classList.remove("open");
+    }
+    showFreshStarter = showStarter;
+    hideFreshStarter = hideStarter;
+    if (agentSel) agentSel.addEventListener("change", updateStarterAgent);
+    if (starterPanel) starterPanel.addEventListener("click", (e) => {
+      const cmd = e.target && e.target.closest && e.target.closest("[data-starter-cmd]");
+      if (cmd) { sendText(cmd.dataset.starterCmd); return; }
+      if (e.target === starterAgent) { hideStarter(); startBtn.click(); return; }
+      if (e.target === starterHide) hideStarter();
+    });
+    function buildQuickbar() {
+      quickbar.innerHTML = "";
+      for (const cmd of QUICK_COMMANDS) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "qc";
+        b.textContent = cmd;
+        b.title = "Send command: " + cmd;
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          if (sendText(cmd)) {
+            ci.value = "";
+            storageRemove(composeDraftKey(currentSessionId));
+            draftSessionKey = String(currentSessionId || "pending");
+            autogrow();
+          }
+        });
+        quickbar.appendChild(b);
+      }
+    }
+    buildQuickbar();
+
+    // ---- launch assist: compact prompt controls for mobile agent trust screens ----
+    const AGENT_KEYS = [
+      { t: "⏎", d: "\r", title: "Enter", primary: true },
+      { t: "Esc", d: "\x1b", title: "Escape" },
+      { t: "▲", d: "\x1b[A", title: "Up" },
+      { t: "▼", d: "\x1b[B", title: "Down" },
+      { t: "^C", d: "\x03", title: "Ctrl-C" },
+      { t: "⌨", expand: true, title: "Show all keys" },
+      { t: "×", close: true, title: "Hide" },
+    ];
+    function hideAgentAssist() {
+      dock.classList.remove("agent-assist");
+      setTimeout(onResize, 60);
+    }
+    function buildAgentbar() {
+      agentbar.innerHTML = "";
+      for (const k of AGENT_KEYS) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ak" + (k.primary ? " primary" : "") + (k.close ? " muted" : "");
+        b.textContent = k.t;
+        b.title = k.title;
+        b.setAttribute("aria-label", k.title);
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          if (k.close || k.expand) { hideAgentAssist(); return; }
+          if (!send({ type: "input", data: k.d })) toast("Not connected", true);
+          if (term) term.focus();
+        });
+        agentbar.appendChild(b);
+      }
+    }
+    buildAgentbar();
+    showAgentLaunchAssist = () => {
+      if (!window.matchMedia("(max-width: 640px)").matches) return;
+      if (!dock.classList.contains("on")) return;
+      dock.classList.add("agent-assist");
+      setTimeout(onResize, 60);
+    };
+
+    // ---- key bar: each button injects a raw sequence into the PTY ----
+    // Arrows/Esc/Tab/Ctrl-combos don't exist on a phone's soft keyboard, so expose them here.
+    const KEYS = [
+      { t: "Esc", d: "\x1b" }, { t: "Tab", d: "\t" },
+      { t: "▲", d: "\x1b[A" }, { t: "▼", d: "\x1b[B" }, { t: "◀", d: "\x1b[D" }, { t: "▶", d: "\x1b[C" },
+      { t: "^C", d: "\x03" }, { t: "^D", d: "\x04" }, { t: "^Z", d: "\x1a" }, { t: "^L", d: "\x0c" },
+      { t: "⏎", d: "\r" }, { t: "|", d: "|" }, { t: "~", d: "~" }, { t: "/", d: "/" }, { t: "\\", d: "\\" }, { t: "-", d: "-" },
+      { t: "Clear", clear: true },
+    ];
+    function buildKeybar() {
+      keybar.innerHTML = "";
+      for (const k of KEYS) {
+        const b = document.createElement("div");
+        b.className = "kb" + (k.t.length > 2 ? " wide" : "");
+        b.textContent = k.t;
+        b.setAttribute("role", "button");
+        b.tabIndex = 0;
+        b.title = k.clear ? "Clear terminal display" : "Send " + k.t + " to the terminal";
+        const activate = (e) => {
+          e.preventDefault();
+          if (k.clear) {
+            if (term) term.clear();
+            send({ type: "input", data: "\x0c" });
+            if (term) term.focus();
+            return;
+          }
+          if (!send({ type: "input", data: k.d })) toast("Not connected", true);
+          if (term) term.focus();
+        };
+        b.addEventListener("click", activate);
+        b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") activate(e); });
+        keybar.appendChild(b);
+      }
+    }
+    buildKeybar();
+
+    // ---- compose box (IME-safe: never submit mid-composition) ----
+    let composing = false;
+    ci.addEventListener("compositionstart", () => { composing = true; });
+    ci.addEventListener("compositionend", () => { composing = false; });
+    function autogrow() {
+      ci.style.height = "auto"; ci.style.height = Math.min(ci.scrollHeight, 132) + "px";
+      if (dock) dock.classList.toggle("typing", !!(ci.value && ci.value.trim()));  // hide quick cmds while composing
+    }
+    function composeDraftKey(id) { return STORAGE.composeDraft + (id || "pending"); }
+    function purgeSessionLocalState(id) {
+      storageRemove(composeDraftKey(id));
+      storageRemove(terminalScrollKey(id));
+      if (String(id || "") === String(currentSessionId || "")) {
+        pendingTerminalScrollRestore = null;
+        draftSessionKey = null;
+      }
+    }
+    function saveComposeDraft() {
+      const key = composeDraftKey(currentSessionId);
+      if (ci.value) storageSet(key, ci.value);
+      else storageRemove(key);
+      draftSessionKey = String(currentSessionId || "pending");
+    }
+    function restoreComposeDraft() {
+      const keyId = String(currentSessionId || "pending");
+      if (draftSessionKey === keyId) return;
+      const stored = storageGet(composeDraftKey(currentSessionId));
+      if (stored || !ci.value) ci.value = stored || "";
+      else storageSet(composeDraftKey(currentSessionId), ci.value);
+      draftSessionKey = keyId;
+      resetHistoryCursor();
+      autogrow();
+    }
+    function prepareComposeForSessionChange() {
+      saveComposeDraft();
+      ci.value = "";
+      draftSessionKey = null;
+      hideAgentAssist();
+      autogrow();
+    }
+    ci.addEventListener("input", () => { historyRecallActive = false; autogrow(); saveComposeDraft(); });
+    function sendCompose() {
+      const text = ci.value;
+      if (!text.trim()) return;
+      // sendToAgent writes the text + CR to the PTY (submits) — same as typing then Enter.
+      if (!sendText(text)) return;
+      storageRemove(composeDraftKey(currentSessionId));
+      ci.value = ""; autogrow();
+      historyRecallActive = false;
+      draftSessionKey = String(currentSessionId || "pending");
+    }
+    sendBtn.addEventListener("click", sendCompose);
+    ci.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !composing && !e.isComposing) { e.preventDefault(); sendCompose(); }
+      else if (e.key === "ArrowUp" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !composing && !e.isComposing) {
+        if (canRecallHistory() && caretAtFirstLine() && recallHistory(-1)) e.preventDefault();
+      } else if (e.key === "ArrowDown" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !composing && !e.isComposing) {
+        if (canRecallHistory() && caretAtLastLine() && recallHistory(1)) e.preventDefault();
+      }
+    });
+
+    // ---- image / screenshot: attach button, clipboard paste, drag & drop ----
+    async function uploadImage(file) {
+      if (!file) return;
+      if (!/^image\//.test(file.type || "")) { toast("Only images can be attached", true); return; }
+      toast("Uploading image…");
+      const fd = new FormData(); fd.append("image", file);
+      try {
+        const r = await fetch("/api/upload-image", { method: "POST", credentials: "include",
+          headers: token ? { Authorization: "Bearer " + token } : {}, body: fd });
+        if (r.status === 401 || r.status === 403) { toast("Session expired — reload to log in", true); return; }
+        const d = await r.json().catch(() => ({}));
+        if (!d || !d.path) { toast((d && d.error) || "Upload failed", true); return; }
+        insertPath(d.path);
+        toast("Image attached — its path is in the message box");
+      } catch (e) { toast("Upload failed — network error", true); }
+    }
+    function insertPath(p) {
+      // Drop the absolute path into the compose box; Claude Code / Codex read local image paths.
+      const cur = ci.value;
+      ci.value = (cur && !/\s$/.test(cur) ? cur + " " : cur) + p + " ";
+      autogrow(); saveComposeDraft(); ci.focus();
+    }
+    attachBtn.addEventListener("click", () => imgFile.click());
+    imgFile.addEventListener("change", () => { if (imgFile.files && imgFile.files[0]) uploadImage(imgFile.files[0]); imgFile.value = ""; });
+    document.addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items; if (!items) return;
+      for (const it of items) {
+        if (it.type && it.type.indexOf("image") === 0) { const f = it.getAsFile(); if (f) { uploadImage(f); e.preventDefault(); } return; }
+      }
+    });
+    ["dragenter", "dragover"].forEach((ev) => termwrap.addEventListener(ev, (e) => { e.preventDefault(); termwrap.classList.add("dragover"); }));
+    termwrap.addEventListener("dragleave", (e) => { if (e.target === termwrap) termwrap.classList.remove("dragover"); });
+    termwrap.addEventListener("drop", (e) => {
+      e.preventDefault(); termwrap.classList.remove("dragover");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) uploadImage(f);
+    });
+
+    // ---- dock toggle ----
+    dockToggle.addEventListener("click", () => {
+      const on = dock.classList.toggle("on");
+      dockToggle.classList.toggle("on", on);
+      setTimeout(onResize, 60);   // terminal reflows into the freed / reclaimed height
+    });
+
+    // ---- sessions ----
+    function hardReconnect() {
+      reconnectNow(true);
+    }
+    function sessionName(s) {
+      return s.displayName || s.projectName || ("Session " + s.sessionId);
+    }
+    function sessionAge(ts) {
+      const n = Number(ts);
+      if (!n) return "unknown";
+      const diff = Math.max(0, Date.now() - n);
+      if (diff < 60000) return "now";
+      const mins = Math.floor(diff / 60000);
+      if (mins < 60) return mins + "m ago";
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return hrs + "h ago";
+      return Math.floor(hrs / 24) + "d ago";
+    }
+    function sessionSearchText(s) {
+      return [
+        sessionName(s),
+        s.projectPath || "",
+        s.projectName || "",
+        s.activeAgentId || "",
+        s.sessionId || ""
+      ].join(" ").toLowerCase();
+    }
+    function sortedSessions(list) {
+      return list.slice().sort((a, b) => {
+        const ac = a.sessionId === currentSessionId;
+        const bc = b.sessionId === currentSessionId;
+        if (ac !== bc) return ac ? -1 : 1;
+        const at = Number(a.lastActivity || a.createdAt || 0);
+        const bt = Number(b.lastActivity || b.createdAt || 0);
+        if (at !== bt) return bt - at;
+        return (Number(b.sessionId) || 0) - (Number(a.sessionId) || 0);
+      });
+    }
+    function sessionCountText(n) {
+      return n + (n === 1 ? " session" : " sessions");
+    }
+    function renderSessions() {
+      sxList.innerHTML = "";
+      const q = (sxFilter && sxFilter.value || "").trim().toLowerCase();
+      const ordered = sortedSessions(sessionList);
+      const shown = q ? ordered.filter((s) => sessionSearchText(s).indexOf(q) !== -1) : ordered;
+      if (sxCount) sxCount.textContent = sessionList.length ? (q ? (shown.length + "/" + sessionList.length + " shown") : sessionCountText(sessionList.length)) : "0 sessions";
+      const empty = $("sxEmpty");
+      empty.textContent = sessionList.length ? "No matching sessions." : "No sessions.";
+      empty.style.display = shown.length ? "none" : "";
+      for (const s of shown) {
+        const li = document.createElement("li");
+        li.className = "sx-item" + (s.sessionId === currentSessionId ? " cur" : "");
+        li.dataset.sessionId = String(s.sessionId);
+        const dot = document.createElement("span"); dot.className = "sx-dot";
+        // only accept a safe color literal (hex / rgb / keyword) — never url(...) etc.
+        if (s.color && /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,\s%]+\))$/.test(s.color)) dot.style.background = s.color;
+        const displayName = sessionName(s);
+        const meta = document.createElement("div"); meta.className = "sx-meta";
+        const nm = document.createElement("div"); nm.className = "sx-nm";
+        nm.textContent = displayName;
+        const sub = document.createElement("div"); sub.className = "sx-sub";
+        const subBits = [s.projectPath || "~", sessionAge(s.lastActivity || s.createdAt)];
+        if (s.activeAgentId) subBits.splice(1, 0, "agent: " + s.activeAgentId);
+        sub.textContent = subBits.join(" - ");
+        meta.appendChild(nm); meta.appendChild(sub);
+        const act = document.createElement("div"); act.className = "sx-act";
+        if (s.sessionId === currentSessionId) { const bg = document.createElement("span"); bg.className = "sx-cur-badge"; bg.textContent = "current"; act.appendChild(bg); }
+        const rn = document.createElement("button"); rn.textContent = "✏️"; rn.title = "Rename";
+        rn.type = "button"; rn.setAttribute("aria-label", "Rename " + displayName);
+        rn.addEventListener("click", (e) => { e.stopPropagation(); showRenameSession(s, li, meta, act, displayName); });
+        const kl = document.createElement("button"); kl.className = "kill"; kl.textContent = "✕"; kl.title = "Close";
+        kl.type = "button"; kl.setAttribute("aria-label", "Close " + displayName);
+        kl.addEventListener("click", (e) => { e.stopPropagation(); showCloseSession(s, li, meta, act, displayName); });
+        act.appendChild(rn); act.appendChild(kl);
+        li.appendChild(dot); li.appendChild(meta); li.appendChild(act);
+        li.addEventListener("click", () => {
+          if (li.classList.contains("editing") || li.classList.contains("confirming")) return;
+          switchSession(s.sessionId);
+        });
+        sxList.appendChild(li);
+      }
+    }
+    async function loadSessions() {
+      try { const d = await api("/api/sessions"); sessionList = d.sessions || []; } catch (_) { sessionList = []; }
+      renderSessions();
+    }
+    function switchSession(id) {
+      if (id === currentSessionId) { closeSess(); return; }
+      prepareComposeForSessionChange();
+      targetSessionId = id; closeSess(); hardReconnect();
+    }
+    function newSession() { prepareComposeForSessionChange(); targetSessionId = null; closeSess(); hardReconnect(); }
+    function resetSessionRow(li, meta, act, panel, mode) {
+      if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+      li.classList.remove(mode);
+      meta.style.display = "";
+      act.style.display = "";
+    }
+    function showRenameSession(s, li, meta, act, displayName) {
+      li.classList.remove("confirming");
+      const oldPanel = li.querySelector(".sx-edit,.sx-confirm");
+      if (oldPanel) oldPanel.remove();
+      li.classList.add("editing");
+      meta.style.display = "none";
+      act.style.display = "none";
+      const form = document.createElement("form");
+      form.className = "sx-edit";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = displayName;
+      input.setAttribute("aria-label", "Session name");
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      const actions = document.createElement("div");
+      actions.className = "sx-inline-actions";
+      const save = document.createElement("button");
+      save.type = "submit";
+      save.className = "primary sx-mini";
+      save.textContent = "Save";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "sx-mini";
+      cancel.textContent = "Cancel";
+      actions.appendChild(save); actions.appendChild(cancel);
+      form.appendChild(input); form.appendChild(actions);
+      form.addEventListener("click", (e) => e.stopPropagation());
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const nn = input.value.trim();
+        try {
+          const r = await fetch("/api/sessions/" + s.sessionId + "/name", { method: "PATCH", credentials: "include",
+            headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
+            body: JSON.stringify({ name: nn }) });
+          if (!r.ok) throw new Error("rename failed");
+          loadSessions();
+        } catch (_) { toast("Rename failed", true); }
+      });
+      cancel.addEventListener("click", () => resetSessionRow(li, meta, act, form, "editing"));
+      li.appendChild(form);
+      setTimeout(() => { input.focus(); input.select(); }, 0);
+    }
+    function showCloseSession(s, li, meta, act, displayName) {
+      li.classList.remove("editing");
+      const oldPanel = li.querySelector(".sx-edit,.sx-confirm");
+      if (oldPanel) oldPanel.remove();
+      li.classList.add("confirming");
+      meta.style.display = "none";
+      act.style.display = "none";
+      const panel = document.createElement("div");
+      panel.className = "sx-confirm";
+      const text = document.createElement("div");
+      text.className = "sx-confirm-text";
+      text.textContent = "Close " + displayName + "?";
+      const detail = document.createElement("span");
+      detail.textContent = "Anything running in this terminal will be terminated.";
+      text.appendChild(detail);
+      const actions = document.createElement("div");
+      actions.className = "sx-inline-actions";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "sx-mini danger";
+      close.textContent = "Close";
+      const keep = document.createElement("button");
+      keep.type = "button";
+      keep.className = "sx-mini";
+      keep.textContent = "Keep";
+      actions.appendChild(close); actions.appendChild(keep);
+      panel.appendChild(text); panel.appendChild(actions);
+      panel.addEventListener("click", (e) => e.stopPropagation());
+      close.addEventListener("click", () => killSession(s));
+      keep.addEventListener("click", () => resetSessionRow(li, meta, act, panel, "confirming"));
+      li.appendChild(panel);
+      setTimeout(() => close.focus(), 0);
+    }
+    async function killSession(s) {
+      try {
+        const r = await fetch("/api/sessions/" + s.sessionId, { method: "DELETE", credentials: "include", headers: token ? { Authorization: "Bearer " + token } : {} });
+        if (!r.ok) throw new Error("delete failed");
+      } catch (_) { toast("Close failed", true); return; }
+      const wasCurrent = s.sessionId === currentSessionId;
+      purgeSessionLocalState(s.sessionId);
+      if (wasCurrent) {
+        ci.value = "";
+        draftSessionKey = null;
+        hideAgentAssist();
+        autogrow();
+        targetSessionId = null;
+        hardReconnect();
+      }
+      loadSessions();
+    }
+    function clearSessionFilter() {
+      if (!sxFilter) return;
+      if (!sxFilter.value) return;
+      sxFilter.value = "";
+      renderSessions();
+    }
+    function openSess() { clearSessionFilter(); showDialog(sessModal, sxFilter, $("sessBtn")); loadSessions(); }
+    function closeSess() { hideDialog(sessModal); clearSessionFilter(); }
+    $("sessBtn").addEventListener("click", openSess);
+    $("sessClose").addEventListener("click", closeSess);
+    $("sxNew").addEventListener("click", newSession);
+    sxFilter.addEventListener("input", renderSessions);
+    sessModal.addEventListener("click", (e) => { if (e.target === sessModal) closeSess(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sessModal.classList.contains("open")) closeSess(); });
+    onSessionReady = () => { restoreComposeDraft(); if (sessModal.classList.contains("open")) loadSessions(); };
+
+    // ---- reconnect robustness: come back fast when the tab/app/network returns ----
+    function maybeReconnect() {
+      if (connected) return;
+      if (ws && ws.readyState === WebSocket.CONNECTING) return;   // a dial is already in flight
+      if (gate.style.display === "flex") return;                 // not logged in yet — don't dial
+      clearTimeout(reconnectTimer); reconnectDelay = 1000; connect();
+    }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) maybeReconnect(); });
+    window.addEventListener("online", maybeReconnect);
+    window.addEventListener("offline", markOffline);
+    window.addEventListener("focus", maybeReconnect);
+    // staleness watchdog: connected but silent too long → force a reconnect
+    setInterval(() => {
+      if (connected && lastMsgAt && Date.now() - lastMsgAt > 75000) {
+        try { ws && ws.close(); } catch (_) {}   // onclose → scheduleReconnect
+      }
+    }, 20000);
+  })();
+
+  // ---------- Bootstrap ----------
+  (async function boot() {
+    const params = new URLSearchParams(location.search);
+    const authError = params.get("auth_error");
+    let shouldCleanUrl = false;
+    const requestedSession = params.get("session");
+    if (requestedSession) {
+      if (/^\d+$/.test(requestedSession)) targetSessionId = requestedSession;
+      params.delete("session");
+      shouldCleanUrl = true;
+    } else {
+      const savedSession = storageGet(STORAGE.lastSession);
+      if (savedSession && /^\d+$/.test(savedSession)) targetSessionId = savedSession;
+    }
+    function cleanUrl() {
+      history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params.toString() : ""));
+      shouldCleanUrl = false;
+    }
+
+    await loadLoginConfig();
+
+    // 1) explicit ?token= bootstrap link from the server console
+    const t = params.get("token");
+    if (t) {
+      params.delete("token");
+      cleanUrl();
+      tokenInput.value = t;
+      const r = await tokenLogin(t, "");
+      if (r.needTotp) {
+        showGate("");
+        totpRow.style.display = "";
+        gateMsg.textContent = "Two-factor required — enter your 6-digit code.";
+        setTimeout(() => totpInput.focus(), 30);
+        return;
+      }
+      if (r.token) { token = r.token; await startSession(); return; }
+      showGate(r.error || "Invalid token.");
+      return;
+    }
+
+    // 2) existing cookie session (OAuth return, or a remembered login)
+    if (await cookieResume()) {
+      if (authError) {
+        params.delete("auth_error");
+        cleanUrl();
+      } else if (shouldCleanUrl) {
+        cleanUrl();
+      }
+      return;
+    }
+
+    // 3) otherwise, prompt
+    showGate(authError ? ("Login failed: " + authError) : "");
+    if (authError) params.delete("auth_error");
+    if (authError || shouldCleanUrl) cleanUrl();
+  })();
+})();
+</script>
+<script>
+/* ── Mobile overflow menu: relocate toolbar controls into a bottom sheet on phones ──
+   Moves the *real* DOM nodes (preserving their existing event listeners) between the
+   top bar and the sheet based on viewport. Anchors keep desktop order pixel-identical. */
+(function () {
+  try {
+    var bar = document.getElementById("bar");
+    var menuBtn = document.getElementById("menuBtn");
+    var sheet = document.getElementById("menuSheet");
+    var grid = document.getElementById("menuSheetGrid");
+    if (!bar || !menuBtn || !sheet || !grid) return;
+
+    // Controls that overflow into the menu on phones, in sheet display order.
+    // NOTE: dockToggle (⌨️) intentionally stays on the bar — it's the most-used
+    // control on a phone (show/hide the message box & key bar).
+    var overflowIds = [
+      "startBtn", "agentSel", "exposureBadge",
+      "projectSel", "sessBtn", "filesBtn", "projBtn",
+      "secBtn", "connectBtn", "notifBtn",
+    ];
+
+    // Plant a hidden anchor at each control's original spot so desktop order restores exactly.
+    var anchors = {};
+    overflowIds.forEach(function (id) {
+      var node = document.getElementById(id);
+      if (!node || node.parentNode !== bar) return;
+      var a = document.createElement("span");
+      a.className = "menu-anchor";
+      a.hidden = true;
+      bar.insertBefore(a, node);
+      anchors[id] = a;
+    });
+
+    function toSheet() {
+      overflowIds.forEach(function (id) {
+        var node = document.getElementById(id);
+        if (node && node.parentNode !== grid) grid.appendChild(node);
+      });
+    }
+    function toBar() {
+      closeSheet();
+      overflowIds.forEach(function (id) {
+        var node = document.getElementById(id), a = anchors[id];
+        if (node && a && node.parentNode !== bar) bar.insertBefore(node, a);
+      });
+    }
+
+    function openSheet() {
+      sheet.classList.add("open");
+      menuBtn.setAttribute("aria-expanded", "true");
+    }
+    function closeSheet() {
+      sheet.classList.remove("open");
+      menuBtn.setAttribute("aria-expanded", "false");
+    }
+
+    menuBtn.addEventListener("click", function () {
+      sheet.classList.contains("open") ? closeSheet() : openSheet();
+    });
+    // Tapping a control inside the sheet fires its own handler, then we dismiss the sheet.
+    grid.addEventListener("click", function (e) {
+      if (e.target.closest("button")) setTimeout(closeSheet, 0);
+    });
+    // Backdrop tap dismisses; taps on the sheet body do not.
+    sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && sheet.classList.contains("open")) closeSheet();
+    });
+
+    var mq = window.matchMedia("(max-width: 640px), (max-width: 900px) and (max-height: 520px)");
+    function apply() { mq.matches ? toSheet() : toBar(); }
+    mq.addEventListener ? mq.addEventListener("change", apply) : mq.addListener(apply);
+    apply();
+  } catch (err) {
+    console.warn("[abc] mobile menu init failed, leaving toolbar as-is:", err);
+  }
+})();
+</script>
+</body>
+</html>

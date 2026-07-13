@@ -1,0 +1,22 @@
+node_modules/
+.env
+config.json
+.data/
+sessions.json
+uploads/
+*.log
+.DS_Store
+.npmrc
+.vercel/
+.env*.local
+
+# TWA Digital Asset Links (per-build signing fingerprint — not committed)
+client/.well-known/
+
+# Built TWA APK (per-build, signed — not committed)
+client/agent-bridge-console.apk
+
+# Editor / tooling backup artifacts — never tracked or published (files[] ships client/)
+*.bak
+*.bak-*
+*.orig

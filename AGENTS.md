@@ -100,18 +100,71 @@ does not run it on Windows `cmd.exe`.
   or the **Start** button in the browser UI. The agent's welcome / "trust this folder"
   screen appearing in the terminal = success.
 
-### 6 — (Optional) Go remote — approval gate
+### 6 — Recommend how to reach it, then set that up — approval gate
 
-Only if the user wants phone or internet access:
+**This is the step people most often get wrong, so don't skip it and don't silently
+default — your job is to _recommend_ the right connection method for _this_ user, then set
+it up for them.** After Step 3 the bridge is already live on localhost. If that's all they
+need, go to Step 7. Otherwise ask **one** plain question — _"Where do you want to reach the
+bridge from?"_ — and pick the fitting option from the table and set-up notes below.
 
-- First **stop the localhost server you started in Step 3** (Ctrl-C / kill it) — only one
-  process can hold the port, so the tunnel runs on a fresh launch, not a second instance.
-- [approval] open a free tunnel: `node bin/agent-bridge-console.js --tunnel cloudflare-quick`
-  (needs `cloudflared`; [approval] install it first if missing — do **not** silently
-  download it). A public `https://…` URL prints. (`--tunnel` goes on the plain launcher,
-  not `setup --yes`, which is always localhost-only.)
-- Have the user read **docs/SECURITY.md** and turn on login / 2FA before sharing it.
-- Phone QR: in the UI, **📱 Connect a device** → the user scans it.
+| The user's answer | Recommend | Why | Where it reaches |
+|---|---|---|---|
+| "Just this computer." | **Localhost** (already running) | Nothing leaves the machine. | this machine only |
+| "My phone / laptop on the **same Wi-Fi**." | **LAN** — rebind to `0.0.0.0` | No third party; only devices on your network can reach it. | local network |
+| "My phone, **anywhere**, and it's just me." | **Tailscale (private)** ⭐ _best for personal remote_ | An encrypted private mesh between your own devices; it never faces the open web, and you get a stable name. | your tailnet only |
+| "Send someone a **temporary link** / a quick demo." | **Cloudflare Quick Tunnel** | A zero-account public `https://…` address in seconds; ephemeral. | anyone with the link |
+| "A **permanent public** address on my own domain." | **cloudflared named** or **Dev Tunnels** | Stable hostname you control. | anyone with the link |
+
+> **The rule that drives the recommendation:** any **public** option exposes a live shell
+> to the open web — so for one personal user, **prefer Tailscale or LAN**, which never face
+> the open web. Pick a public option only when the user truly needs to share a link, and
+> then set up a sign-in gate first (see the public steps below). State that trade-off in one
+> line before you set anything up.
+
+Then set up the method you recommended. Any method that changes the bind or opens a public
+address needs you to **first stop the localhost server from Step 3** (Ctrl-C / kill it) —
+only one process can hold the port — and relaunch.
+
+**LAN (same Wi-Fi):**
+- Relaunch bound to all interfaces: `HOST=0.0.0.0 node bin/agent-bridge-console.js` (or set
+  `"host": "0.0.0.0"` in `config.json`). The banner warns you're off localhost — expected.
+- [user step] On Windows, the user clicks **Allow** on the Firewall popup (LAN access).
+- The phone opens `http://<this-machine-LAN-IP>:<port>?token=<TOKEN>` — find the IP with
+  `ipconfig getifaddr en0` (macOS) / `hostname -I` (Linux) / `ipconfig` (Windows).
+
+**Tailscale (private — recommended for "just me, anywhere"):**
+1. **Is it installed?** Check `tailscale version`. If missing, [approval] install it — don't
+   silently download a binary:
+   - macOS: `brew install tailscale` (CLI) — or the Mac App Store app.
+   - Windows: `winget install tailscale.tailscale`.
+   - Linux: `curl -fsSL https://tailscale.com/install.sh | sh` (show the user the command and
+     get a yes before running a piped installer).
+2. [user step] The user runs `tailscale up` and signs in, **and installs the Tailscale app on
+   their phone and signs into the same account** — both devices must be on one tailnet. You
+   can't do the phone or the sign-in for them; ask for exactly that.
+3. Get this machine's tailnet address: `tailscale ip -4` (looks like `100.x.y.z`).
+4. Relaunch bound to it: `HOST=<that-100.x.y.z> node bin/agent-bridge-console.js` (or set
+   `host` in `config.json`). Now **only devices in your tailnet** can reach it — it doesn't
+   face the open web, so the plain address is enough.
+5. The phone (same tailnet) opens `http://<100.x.y.z>:<port>?token=<TOKEN>`.
+
+> _Public variant:_ a public `*.ts.net` link is **Tailscale Funnel** (`--tunnel tailscale`),
+> which **does** face the open web — treat it like the public options below and set up a
+> sign-in gate first.
+
+**Public options (Cloudflare Quick / Dev Tunnels / cloudflared-named):**
+- [approval] **Set up a sign-in gate first.** A public address sits one step from the open
+  web, so point the user at **docs/SECURITY.md** and help them enable a sign-in before it
+  goes up.
+- [approval] Open it on a fresh launch (not `setup --yes`, which stays local): `node
+  bin/agent-bridge-console.js --tunnel cloudflare-quick` (needs `cloudflared`; [approval]
+  install it first if missing — do **not** silently download it). A public `https://…`
+  address prints. Swap the provider id for `devtunnel` or `cloudflared-named` for a stable
+  hostname.
+
+**Phone QR (any remote method):** in the UI, **📱 Connect a device** → [user step] the user
+scans the QR with their phone camera.
 
 ### 7 — Hand off
 

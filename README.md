@@ -29,25 +29,34 @@ Full install paths (npx · from source · Docker) and per-OS notes are in
 before exposing the bridge beyond localhost, and
 **[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md)** for a guided tour.
 
-## Let an AI agent set it up for you
+## 🤖 Ask your Claude or Codex — hand it the URL, it does the rest
 
-Don't want to touch a terminal? If you already have a **command-capable** AI agent
-(Claude Code or Codex) installed and logged in, just give it this repo's URL and ask it
-to install — that's all. You don't need to know or mention any filenames. Paste something
-like this:
+The fastest way to run agent-bridge-console: **don't set it up yourself — ask an AI coding
+agent to.** If you already have **Claude Code** or **Codex** installed and ready, give it
+this repo's URL and one sentence. You don't need to know a single filename or command.
 
-> Install and run this on my computer for me:
-> https://github.com/pdk0051-web/agent-bridge-console
-> Do everything you can yourself, and only ask me for the things you genuinely can't do.
+**Paste this to your agent:**
 
-The agent finds the install playbook in the repo on its own — it's in **[AGENTS.md](AGENTS.md)**
-(which Codex reads automatically) and `CLAUDE.md` (which Claude Code reads) — then clones,
-installs, tests, launches, and verifies the bridge, pausing only for the handful of things
-it can't do for you (a browser login, an approval, a phone QR). Handing it just the URL is
-enough.
+> Set up and run this on my computer for me: https://github.com/pdk0051-web/agent-bridge-console
+> Do everything you can yourself, and **recommend the best way for me to connect** — from
+> this computer, my phone on the same Wi-Fi, or my phone anywhere — then set that up too.
+> Only stop to ask me for the things you genuinely can't do yourself.
 
-> Brand-new and have no agent installed yet? Run the wizard yourself instead:
-> `npx agent-bridge-console setup` — it checks prerequisites and helps you install one.
+That's it. The agent finds its own playbook in the repo — **[AGENTS.md](AGENTS.md)** (which
+Codex reads automatically) and `CLAUDE.md` (which Claude Code reads) — then:
+
+1. **clones, installs, tests, launches, and verifies** the bridge;
+2. **recommends a connection method** for your situation and sets it up — including
+   **installing Tailscale for you** if private "phone-from-anywhere" access is the right call;
+3. **hands off** with your ready-to-open link.
+
+It pauses only for the few things a person must do — a one-time browser step your AI CLI
+needs, an approval before anything is installed system-wide, and scanning a phone QR.
+Handing it the URL is genuinely enough.
+
+> **No agent yet?** Get one first — `npm i -g @anthropic-ai/claude-code` (Claude Code) or
+> `npm i -g @openai/codex` (Codex) — then paste the prompt above. Prefer not to use an agent
+> at all? Run the wizard yourself: `npx agent-bridge-console setup`.
 
 ## Goals
 

@@ -1101,6 +1101,11 @@
       fontFamily: 'Menlo, Monaco, "Cascadia Code", "Courier New", monospace',
       fontSize: window.innerWidth < 640 ? 12 : 13,
       scrollback: 10000,
+      // Scroll speed: a flat base boost plus Alt-turbo. The velocity-based
+      // accelerator in setupWheelAccel() ramps this further on rapid flicks.
+      scrollSensitivity: 3,
+      fastScrollSensitivity: 8,
+      fastScrollModifier: "alt",
       theme: {
         background: "#0b0e13",
         foreground: "#e6edf3",
@@ -1120,6 +1125,7 @@
     const viewport = terminalViewport();
     if (viewport) viewport.addEventListener("scroll", saveTerminalScroll, { passive: true });
     setupTouchScroll($("terminal"), term);
+    setupWheelAccel($("terminal"), term);
     safeFit();
 
     // keystrokes -> server
@@ -1192,6 +1198,41 @@
       el.addEventListener("touchcancel", end, opts);
     } catch (err) {
       console.warn("[abc] terminal touch-scroll init failed:", err);
+    }
+  }
+
+  // Mouse-wheel scroll ACCELERATION for the desktop terminal (CLI view + the
+  // window an agent like Claude Code runs in). Rapid consecutive wheel notches
+  // ramp the scroll distance up (velocity-based) so long scrollback flies by; a
+  // brief pause resets to 1×. Trackpad pixel-scroll and mouse-tracking TUIs
+  // (vim, less, Claude Code's alt-screen) are left to xterm's own handling.
+  function setupWheelAccel(el, xterm) {
+    try {
+      if (!el || !xterm || typeof xterm.scrollLines !== "function") return;
+      var lastT = 0, mult = 1;
+      var MIN = 1, MAX = 7, STEP = 0.7, WINDOW = 140;  // ramp params (WINDOW in ms)
+      function mouseOn() {
+        return xterm.modes && xterm.modes.mouseTrackingMode &&
+               xterm.modes.mouseTrackingMode !== "none";
+      }
+      el.addEventListener("wheel", function (e) {
+        if (mouseOn()) return;                             // TUI scrolls itself
+        // leave fine trackpad pixel-scrolling to xterm's native smooth handling
+        if (e.deltaMode === 0 && Math.abs(e.deltaY) < 16) { mult = MIN; return; }
+        var now = (window.performance && performance.now)
+          ? performance.now() : Date.now();
+        var dt = now - lastT; lastT = now;
+        mult = dt < WINDOW ? Math.min(mult + STEP, MAX) : MIN;
+        var dir = e.deltaY > 0 ? 1 : -1;
+        var lines = e.deltaMode === 1
+          ? Math.max(1, Math.abs(e.deltaY))                // already in line units
+          : Math.max(1, Math.round(Math.abs(e.deltaY) / 24));  // px -> lines
+        xterm.scrollLines(dir * Math.round(lines * mult));
+        e.preventDefault();
+        e.stopPropagation();                               // avoid double scroll
+      }, { passive: false, capture: true });
+    } catch (err) {
+      console.warn("[abc] wheel-accel init failed:", err);
     }
   }
 
